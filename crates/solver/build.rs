@@ -67,7 +67,9 @@ fn main() {
         cpp_cmd.arg(format!("--target={target}"));
     }
     if target.contains("windows-msvc") {
-        cpp_cmd.arg("-D_CRT_SECURE_NO_WARNINGS");
+        cpp_cmd
+            .arg("-D_CRT_SECURE_NO_WARNINGS")
+            .arg("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
     }
     let status = cpp_cmd.status().expect("failed to invoke clang++");
     assert!(

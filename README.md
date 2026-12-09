@@ -90,9 +90,9 @@ Launch `cargo run -p openmbs-desktop --release` for the full GUI:
 
 ---
 
-## Current Capabilities & Honest Scope (`v0.2.0`)
+## Current Capabilities & Honest Scope (`v0.2.1`)
 
-| Area | Implemented in `v0.2.0` | Current Scope / Notes |
+| Area | Implemented in `v0.2.1` | Current Scope / Notes |
 | --- | --- | --- |
 | **Frame Solver** | 2D tapered PEB frame FEA (Gauss-5 + `K_e + K_g` P-Delta), Direct Analysis (`0.80E` + `0.002 Y_i`), C++20 + x86-64 `.s` FFI | Rigid diaphragm horizontal distribution between frame lines; no 3D plate/shell FEM |
 | **Building Codes** | ASCE 7-22 MWFRS wind & snow, AISC 360-16 Ch. F2/F4/F5 (`Lp`/`Lr`/`Rpc`/`C_b`) & H1, DG-25, AISI purlin/girt checks | Seismic uses simplified equivalent lateral force (`S_ds` / `R`), not full modal response spectrum |

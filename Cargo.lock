@@ -1925,7 +1925,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openmbs-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "openmbs-core",
  "serde_json",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "openmbs-codes"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "openmbs-geometry",
  "openmbs-inventory",
@@ -1942,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "openmbs-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "openmbs-codes",
  "openmbs-detailing",
@@ -1959,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "openmbs-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "openmbs-core",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "openmbs-detailing"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "openmbs-codes",
  "openmbs-geometry",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "openmbs-drawings"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "openmbs-codes",
  "openmbs-detailing",
@@ -1991,14 +1991,14 @@ dependencies = [
 
 [[package]]
 name = "openmbs-geometry"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "openmbs-inventory"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "openmbs-units",
  "serde",
@@ -2006,14 +2006,14 @@ dependencies = [
 
 [[package]]
 name = "openmbs-solver"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "openmbs-units"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
 ]

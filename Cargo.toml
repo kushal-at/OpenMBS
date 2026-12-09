@@ -14,7 +14,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 description = "Open-source Pre-Engineered Metal Building (PEB) design, tapered FEA (Rust + C++20 + x64 ASM), AISC 360-16 checks, connections, and CAD/IFC4 workbench."
