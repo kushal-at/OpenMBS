@@ -1,6 +1,8 @@
-# OpenMBS
-
-**Open-source Pre-Engineered Metal Building (PEB) design, structural analysis, connection checking, and shop-drawing workbench — powered by Rust, C++20, and x86-64 SSE2 assembly.**
+<div align="center">
+  <img src="docs/assets/openmbs-logo.png" alt="OpenMBS Logo" width="140" />
+  <h1>OpenMBS</h1>
+  <p><strong>Open-source Pre-Engineered Metal Building (PEB) design, structural analysis, connection checking, and shop-drawing workbench — powered by Rust, C++20, and x86-64 SSE2 assembly.</strong></p>
+</div>
 
 [![Workspace Build](https://img.shields.io/badge/build-Rust%202024%20%2B%20C%2B%2B20%20%2B%20x64%20ASM-orange)](#architecture--native-solver)
 [![Tests](https://img.shields.io/badge/tests-73%20passing-brightgreen)](#verification)
