@@ -68,12 +68,13 @@ pub fn anchor_plan_svg(
         s,
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840"><rect width="1200" height="840" fill="#f8fafc"/><rect x="20" y="20" width="1160" height="800" fill="none" stroke="#1e293b" stroke-width="2"/><g font-family="Consolas, monospace" fill="#0f172a">"##
     );
+    let rev_short: String = revision.chars().take(12).collect();
     let _ = writeln!(
         s,
         r##"<text x="40" y="52" font-size="22" font-weight="bold">{} — ANCHOR BOLT &amp; FOUNDATION REACTION PLAN (SHEET E1)</text><text x="40" y="76" font-size="12" fill="#475569">Project: {} | Rev: {} | Out-to-Out: {} x {} | PRELIMINARY - NOT FOR CONSTRUCTION</text>"##,
         xml(&ctrl.title_company),
         xml(project_name),
-        &revision[..revision.len().min(12)],
+        xml(&rev_short),
         fmt_dim(b.width_m, sys),
         fmt_dim(total_len, sys),
     );
@@ -228,10 +229,15 @@ pub fn shop_assembly_svg(
             py_mid - h1 * 0.5 - 12.0,
             h1 + 24.0,
         );
-        // Hole circles
+        // Hole circles (using interpolated member depth and actual y_offset_m)
         for h in &p.holes {
-            let hx = px0 + (h.x_from_start_m / p.length_m.max(0.1)) * draw_w;
-            let hy = py_mid;
+            let frac = (h.x_from_start_m / p.length_m.max(0.1)).clamp(0.0, 1.0);
+            let hx = px0 + frac * draw_w;
+            let h_px_local = h0 * (1.0 - frac) + h1 * frac;
+            let d_m_local = (p.depth_start_m * (1.0 - frac) + p.depth_end_m * frac).max(0.05);
+            let y_px_off = ((h.y_offset_m / d_m_local) * h_px_local)
+                .clamp(-h_px_local * 0.45, h_px_local * 0.45);
+            let hy = py_mid - y_px_off;
             let _ = writeln!(
                 s,
                 r##"<circle cx="{hx}" cy="{hy}" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>"##
@@ -319,12 +325,13 @@ pub fn erection_plan_svg(
         s,
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840"><rect width="1200" height="840" fill="#f8fafc"/><rect x="20" y="20" width="1160" height="800" fill="none" stroke="#1e293b" stroke-width="2"/><g font-family="Consolas, monospace" fill="#0f172a">"##
     );
+    let rev_short: String = revision.chars().take(12).collect();
     let _ = writeln!(
         s,
         r##"<text x="40" y="52" font-size="22" font-weight="bold">{} — ROOF &amp; WALL ERECTION FRAMING PLAN (SHEET ER1)</text><text x="40" y="76" font-size="12" fill="#475569">Project: {} | Rev: {} | Framing Out-to-Out: {} x {} | FIELD ERECTION DRAWING</text>"##,
         xml(&ctrl.title_company),
         xml(project_name),
-        &revision[..revision.len().min(12)],
+        xml(&rev_short),
         fmt_dim(b.width_m, sys),
         fmt_dim(total_len, sys),
     );
@@ -469,65 +476,48 @@ pub fn anchor_plan_dxf(
         line(&mut d, gx, -600.0, gx, w_mm + 600.0, "GRID_LINES");
         circle(&mut d, gx, w_mm + 1400.0, 450.0, "GRID_BUBBLES");
         let label = format!("{}", idx + 1);
-        text(&mut d, gx - 120.0, w_mm + 1280.0, 320.0, &label, "GRID_TEXT");
+        text(
+            &mut d,
+            gx - 120.0,
+            w_mm + 1280.0,
+            320.0,
+            &label,
+            "GRID_TEXT",
+        );
     }
 
-    // Base plates & Anchors
-    let bp_w = detail
-        .base_plates
-        .first()
-        .map(|bp| bp.plate_width_m * 1000.0)
-        .unwrap_or(400.0);
-    let bp_l = detail
-        .base_plates
-        .first()
-        .map(|bp| bp.plate_length_m * 1000.0)
-        .unwrap_or(400.0);
+    // Base plates & Anchors (plate_width along building Y/DXF X, plate_length along building X/DXF Y)
+    let bp = detail.base_plates.first();
+    let bp_w = bp.map(|p| p.plate_width_m * 1000.0).unwrap_or(400.0);
+    let bp_l = bp.map(|p| p.plate_length_m * 1000.0).unwrap_or(400.0);
+    let anchor_count = bp.map(|p| p.anchor_count).unwrap_or(4);
+    let include_anchors = detail
+        .parts
+        .iter()
+        .any(|pt| pt.category == PartCategory::AnchorRod);
     for &y in &ys {
         let gx = y * 1000.0;
         for &gy in &[0.0, w_mm] {
-            line(
-                &mut d,
-                gx - bp_l * 0.5,
-                gy - bp_w * 0.5,
-                gx + bp_l * 0.5,
-                gy - bp_w * 0.5,
-                "BASEPLATES",
-            );
-            line(
-                &mut d,
-                gx + bp_l * 0.5,
-                gy - bp_w * 0.5,
-                gx + bp_l * 0.5,
-                gy + bp_w * 0.5,
-                "BASEPLATES",
-            );
-            line(
-                &mut d,
-                gx + bp_l * 0.5,
-                gy + bp_w * 0.5,
-                gx - bp_l * 0.5,
-                gy + bp_w * 0.5,
-                "BASEPLATES",
-            );
-            line(
-                &mut d,
-                gx - bp_l * 0.5,
-                gy + bp_w * 0.5,
-                gx - bp_l * 0.5,
-                gy - bp_w * 0.5,
-                "BASEPLATES",
-            );
+            let hx = bp_w * 0.5;
+            let hy = bp_l * 0.5;
+            line(&mut d, gx - hx, gy - hy, gx + hx, gy - hy, "BASEPLATES");
+            line(&mut d, gx + hx, gy - hy, gx + hx, gy + hy, "BASEPLATES");
+            line(&mut d, gx + hx, gy + hy, gx - hx, gy + hy, "BASEPLATES");
+            line(&mut d, gx - hx, gy + hy, gx - hx, gy - hy, "BASEPLATES");
 
-            // 4 Anchor bolts
-            let off_x = bp_l * 0.3;
-            let off_y = bp_w * 0.3;
-            for sx in &[-1.0, 1.0] {
-                for sy in &[-1.0, 1.0] {
-                    circle(&mut d, gx + sx * off_x, gy + sy * off_y, 16.0, "ANCHOR_RODS");
+            if include_anchors {
+                let rows = (anchor_count / 2).max(2);
+                let off_x = bp_w * 0.3;
+                let off_y_span = bp_l * 0.6;
+                for r_idx in 0..rows {
+                    let frac = r_idx as f64 / (rows - 1).max(1) as f64 - 0.5;
+                    let dy_bolt = frac * off_y_span;
+                    for sx in &[-1.0, 1.0] {
+                        circle(&mut d, gx + sx * off_x, gy + dy_bolt, 16.0, "ANCHOR_RODS");
+                    }
                 }
             }
-            text(&mut d, gx + bp_l * 0.6, gy - 100.0, 180.0, "BP1", "TEXT");
+            text(&mut d, gx + hx + 60.0, gy - 100.0, 180.0, "BP1", "TEXT");
         }
     }
 
@@ -549,7 +539,10 @@ pub fn anchor_plan_dxf(
         0.0,
         -1800.0,
         450.0,
-        &format!("{} - SHEET E1: FOUNDATION ANCHOR BOLT PLAN", ctrl.title_company),
+        &format!(
+            "{} - SHEET E1: FOUNDATION ANCHOR BOLT PLAN",
+            ctrl.title_company
+        ),
         "TITLE_BLOCK",
     );
     text(
@@ -559,7 +552,10 @@ pub fn anchor_plan_dxf(
         280.0,
         &format!(
             "Project: {} | Rev: {} | Out-to-Out: {:.1}m x {:.1}m",
-            project_name, revision, b.width_m, b.total_length_m()
+            project_name,
+            revision,
+            b.width_m,
+            b.total_length_m()
         ),
         "TITLE_BLOCK",
     );
@@ -623,7 +619,14 @@ pub fn erection_plan_dxf(
         line(&mut d, gx, 0.0, gx, w_mm, "RIGID_FRAMES");
         circle(&mut d, gx, w_mm + 1400.0, 450.0, "GRID_BUBBLES");
         let label = format!("FL-{}", idx + 1);
-        text(&mut d, gx - 200.0, w_mm + 1280.0, 300.0, &label, "GRID_TEXT");
+        text(
+            &mut d,
+            gx - 200.0,
+            w_mm + 1280.0,
+            300.0,
+            &label,
+            "GRID_TEXT",
+        );
     }
 
     // Purlin runs along building length
@@ -645,7 +648,14 @@ pub fn erection_plan_dxf(
             line(&mut d, x0, 0.0, x1, w_mm, "ROOF_X_BRACE");
             line(&mut d, x0, w_mm, x1, 0.0, "ROOF_X_BRACE");
             let bay_lbl = format!("ROOF X-BRACE (Bay {})", bb + 1);
-            text(&mut d, 0.5 * (x0 + x1) - 600.0, 0.5 * w_mm, 250.0, &bay_lbl, "ROOF_X_BRACE");
+            text(
+                &mut d,
+                0.5 * (x0 + x1) - 600.0,
+                0.5 * w_mm,
+                250.0,
+                &bay_lbl,
+                "ROOF_X_BRACE",
+            );
         }
     }
 
@@ -667,7 +677,10 @@ pub fn erection_plan_dxf(
         0.0,
         -1800.0,
         450.0,
-        &format!("{} - SHEET ER1: ROOF & WALL ERECTION FRAMING PLAN", ctrl.title_company),
+        &format!(
+            "{} - SHEET ER1: ROOF & WALL ERECTION FRAMING PLAN",
+            ctrl.title_company
+        ),
         "TITLE_BLOCK",
     );
     text(
@@ -677,7 +690,10 @@ pub fn erection_plan_dxf(
         280.0,
         &format!(
             "Project: {} | Rev: {} | Framing Lines: FL-1..FL-{} | Braced Bays: {:?}",
-            project_name, revision, ys.len(), b.braced_bays
+            project_name,
+            revision,
+            ys.len(),
+            b.braced_bays
         ),
         "TITLE_BLOCK",
     );
@@ -728,6 +744,77 @@ pub fn piece_fabrication_dxf(part: &PartOccurrence) -> String {
         part.piece_mark
     );
     d
+}
+
+/// Exports standard DSTV / NC1 (Deutscher Stahlbau-Verband) numerical machine control format
+/// for Peddinghaus, Voortman, and Ficep automated CNC beam drill/saw lines.
+pub fn export_dstv_nc1(part: &PartOccurrence) -> String {
+    let mut out = String::with_capacity(2048);
+    let l_mm = (part.length_m * 1000.0).max(1.0);
+    let h_start = part.depth_start_m * 1000.0;
+    let h_end = part.depth_end_m * 1000.0;
+    let b_flange = part.width_m * 1000.0;
+    let t_web = 8.0;
+    let t_flange = 14.0;
+    let kg_per_m = part.mass_kg / part.length_m.max(0.01);
+
+    // DSTV-NC1 24-line ST header (terminated only by the file-ending EN block)
+    out.push_str("ST\n** OpenMBS DSTV NC1 Machine Control Data **\n");
+    let _ = writeln!(out, "  {}", part.piece_mark); // 1 Order
+    let _ = writeln!(out, "  {}", part.occurrence_id); // 2 Drawing
+    let _ = writeln!(out, "  {}", part.assembly_mark); // 3 Phase
+    let _ = writeln!(out, "  {}", part.piece_mark); // 4 Piece
+    let _ = writeln!(out, "  {}", part.material_id); // 5 Steel grade
+    let _ = writeln!(out, "  1"); // 6 Quantity
+    let _ = writeln!(out, "  {}", part.piece_mark); // 7 Profile name
+    let _ = writeln!(out, "  I"); // 8 Code profile (I-section)
+    let _ = writeln!(out, "  {:.1}", l_mm); // 9 Length
+    let _ = writeln!(out, "  {:.1}", h_start.max(h_end)); // 10 Profile height
+    let _ = writeln!(out, "  {:.1}", b_flange); // 11 Flange width
+    let _ = writeln!(out, "  {:.1}", t_flange); // 12 Flange thickness
+    let _ = writeln!(out, "  {:.1}", t_web); // 13 Web thickness
+    let _ = writeln!(out, "  0.0"); // 14 Radius
+    let _ = writeln!(out, "  {:.2}", kg_per_m); // 15 Weight per meter
+    let _ = writeln!(out, "  0.00"); // 16 Painting surface
+    let _ = writeln!(out, "  0.0"); // 17 Web start cut
+    let _ = writeln!(out, "  0.0"); // 18 Web end cut
+    let _ = writeln!(out, "  0.0"); // 19 Flange start cut
+    let _ = writeln!(out, "  0.0"); // 20 Flange end cut
+    let _ = writeln!(out, "  "); // 21 Text info 1
+    let _ = writeln!(out, "  "); // 22 Text info 2
+    let _ = writeln!(out, "  "); // 23 Text info 3
+    let _ = writeln!(out, "  "); // 24 Text info 4
+
+    out.push_str("AK\n");
+    let _ = writeln!(out, "  v  0.00  0.00  0.00  0.00");
+    let _ = writeln!(out, "  v  {:.2}  0.00  0.00  0.00", l_mm);
+    let _ = writeln!(out, "  v  {:.2}  {:.2}  0.00  0.00", l_mm, h_end);
+    let _ = writeln!(out, "  v  0.00  {:.2}  0.00  0.00", h_start);
+    let _ = writeln!(out, "  v  0.00  0.00  0.00  0.00");
+
+    if !part.holes.is_empty() {
+        out.push_str("BO\n");
+        for h in &part.holes {
+            let x_mm = h.x_from_start_m * 1000.0;
+            let frac = (x_mm / l_mm).clamp(0.0, 1.0);
+            let h_local = h_start * (1.0 - frac) + h_end * frac;
+            let y_mm = ((h.y_offset_m * 1000.0) + (h_local * 0.5)).clamp(0.0, h_local);
+            let dia_mm = h.diameter_m * 1000.0;
+            let _ = writeln!(out, "  v  {:.1}  {:.1}  {:.1}  0.0", x_mm, y_mm, dia_mm);
+        }
+    }
+
+    out.push_str("SI\n");
+    let _ = writeln!(
+        out,
+        "  v  {:.1}  {:.1}  0.0  10  {}",
+        l_mm * 0.5,
+        0.25 * (h_start + h_end),
+        part.piece_mark
+    );
+    out.push_str("EN\n");
+
+    out
 }
 
 /// Pure-Rust ISO-10303-21 STEP Physical File Format (IFC4) exporter for 3D BIM & clash viewers.
@@ -807,18 +894,18 @@ pub fn export_ifc4(project_name: &str, detail: &DetailModel) -> String {
     let storey_pl = next_id();
     let _ = writeln!(
         out,
-        "#{proj}=IFCPROJECT('0OPENMBSPROJ00000001',#{owner},'{}',$,$,$,$,(#{ctx}),#{units});",
+        "#{proj}=IFCPROJECT('0OPENMBSPROJ0000000001',#{owner},'{}',$,$,$,$,(#{ctx}),#{units});",
         project_name.replace('\'', "")
     );
     let _ = writeln!(out, "#{site_pl}=IFCLOCALPLACEMENT($,#{world_ax});");
     let _ = writeln!(
         out,
-        "#{site}=IFCSITE('0OPENMBSSITE00000001',#{owner},'Site',$,$,#{site_pl},$,$,.ELEMENT.,$,$,$,$,$);"
+        "#{site}=IFCSITE('0OPENMBSSITE0000000001',#{owner},'Site',$,$,#{site_pl},$,$,.ELEMENT.,$,$,$,$,$);"
     );
     let _ = writeln!(out, "#{bldg_pl}=IFCLOCALPLACEMENT(#{site_pl},#{world_ax});");
     let _ = writeln!(
         out,
-        "#{bldg}=IFCBUILDING('0OPENMBSBLDG00000001',#{owner},'Building',$,$,#{bldg_pl},$,$,.ELEMENT.,$,$,$);"
+        "#{bldg}=IFCBUILDING('0OPENMBSBLDG0000000001',#{owner},'Building',$,$,#{bldg_pl},$,$,.ELEMENT.,$,$,$);"
     );
     let _ = writeln!(
         out,
@@ -826,7 +913,7 @@ pub fn export_ifc4(project_name: &str, detail: &DetailModel) -> String {
     );
     let _ = writeln!(
         out,
-        "#{storey}=IFCBUILDINGSTOREY('0OPENMBSSTOR00000001',#{owner},'Ground',$,$,#{storey_pl},$,$,.ELEMENT.,0.);"
+        "#{storey}=IFCBUILDINGSTOREY('0OPENMBSSTOR0000000001',#{owner},'Ground',$,$,#{storey_pl},$,$,.ELEMENT.,0.);"
     );
 
     let r_agg1 = next_id();
@@ -834,15 +921,15 @@ pub fn export_ifc4(project_name: &str, detail: &DetailModel) -> String {
     let r_agg3 = next_id();
     let _ = writeln!(
         out,
-        "#{r_agg1}=IFCRELAGGREGATES('0RELAGG0000000000001',#{owner},$,$,#{proj},(#{site}));"
+        "#{r_agg1}=IFCRELAGGREGATES('0RELAGG000000000000001',#{owner},$,$,#{proj},(#{site}));"
     );
     let _ = writeln!(
         out,
-        "#{r_agg2}=IFCRELAGGREGATES('0RELAGG0000000000002',#{owner},$,$,#{site},(#{bldg}));"
+        "#{r_agg2}=IFCRELAGGREGATES('0RELAGG000000000000002',#{owner},$,$,#{site},(#{bldg}));"
     );
     let _ = writeln!(
         out,
-        "#{r_agg3}=IFCRELAGGREGATES('0RELAGG0000000000003',#{owner},$,$,#{bldg},(#{storey}));"
+        "#{r_agg3}=IFCRELAGGREGATES('0RELAGG000000000000003',#{owner},$,$,#{bldg},(#{storey}));"
     );
 
     let mut contained = Vec::new();
@@ -854,13 +941,14 @@ pub fn export_ifc4(project_name: &str, detail: &DetailModel) -> String {
         let dx = part.end_m[0] - part.start_m[0];
         let dy = part.end_m[1] - part.start_m[1];
         let dz = part.end_m[2] - part.start_m[2];
-        let len = (dx * dx + dy * dy + dz * dz)
-            .sqrt()
-            .max(part.length_m)
-            .max(0.01);
-        let (uz_x, uz_y, uz_z) = if (dx * dx + dy * dy + dz * dz) > 1e-8 {
-            let l = (dx * dx + dy * dy + dz * dz).sqrt();
+        let span_sq = dx * dx + dy * dy + dz * dz;
+        let len = span_sq.sqrt().max(part.length_m).max(0.01);
+        let (uz_x, uz_y, uz_z) = if span_sq > 1e-8 {
+            let l = span_sq.sqrt();
             (dx / l, dy / l, dz / l)
+        } else if part.piece_mark.starts_with("EP-") {
+            // Vertical end-plate extruded along frame X-Z normal
+            (1.0, 0.0, 0.0)
         } else {
             (0.0, 0.0, 1.0)
         };
@@ -871,7 +959,8 @@ pub fn export_ifc4(project_name: &str, detail: &DetailModel) -> String {
             let cl = (cx * cx + cy * cy).sqrt().max(1e-9);
             (cx / cl, cy / cl, 0.0)
         } else {
-            (1.0, 0.0, 0.0)
+            // For vertical members (columns), align OverallWidth along Y and OverallDepth in frame X-Z plane
+            (0.0, 1.0, 0.0)
         };
 
         let p_id = next_id();
@@ -909,12 +998,28 @@ pub fn export_ifc4(project_name: &str, detail: &DetailModel) -> String {
 
         let _ = writeln!(out, "#{prof_pt}=IFCCARTESIANPOINT((0.,0.));");
         let _ = writeln!(out, "#{prof_ax}=IFCAXIS2PLACEMENT2D(#{prof_pt},$);");
-        let _ = writeln!(
-            out,
-            "#{prof_id}=IFCRECTANGLEPROFILEDEF(.AREA.,$,#{prof_ax},{:.4},{:.4});",
-            part.width_m.max(0.02),
-            (0.5 * (part.depth_start_m + part.depth_end_m)).max(0.02)
+        let is_i_shape = matches!(
+            part.category,
+            PartCategory::PrimaryColumn | PartCategory::PrimaryRafter | PartCategory::EndwallColumn
         );
+        if is_i_shape {
+            let avg_d = (0.5 * (part.depth_start_m + part.depth_end_m)).max(0.05);
+            let bf = part.width_m.max(0.05);
+            let tf = (bf * 0.06).clamp(0.008, 0.025);
+            let tw = (avg_d * 0.015).clamp(0.005, 0.016);
+            let _ = writeln!(
+                out,
+                "#{prof_id}=IFCISHAPEPROFILEDEF(.AREA.,$,#{prof_ax},{:.4},{:.4},{:.4},{:.4},$,$,$);",
+                bf, avg_d, tw, tf
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "#{prof_id}=IFCRECTANGLEPROFILEDEF(.AREA.,$,#{prof_ax},{:.4},{:.4});",
+                part.width_m.max(0.02),
+                (0.5 * (part.depth_start_m + part.depth_end_m)).max(0.02)
+            );
+        }
         let _ = writeln!(out, "#{ext_dir}=IFCDIRECTION((0.,0.,1.));");
         let _ = writeln!(
             out,
@@ -950,7 +1055,7 @@ pub fn export_ifc4(project_name: &str, detail: &DetailModel) -> String {
         let rel_id = next_id();
         let _ = writeln!(
             out,
-            "#{rel_id}=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RELCONT000000000001',#{owner},$,$,({}),#{storey});",
+            "#{rel_id}=IFCRELCONTAINEDINSPATIALSTRUCTURE('0RELCONT00000000000001',#{owner},$,$,({}),#{storey});",
             contained.join(",")
         );
     }
@@ -997,13 +1102,16 @@ mod tests {
             100_000.0,
             30_000.0,
             50_000.0,
+            35_000.0,
             DesignMethod::LRFD,
         );
         let ifc = export_ifc4("Demo", &detail);
         assert!(ifc.starts_with("ISO-10303-21;"));
-        assert!(ifc.contains("IFCPROJECT"));
+        assert!(ifc.contains("IFCPROJECT('0OPENMBSPROJ0000000001'"));
         assert!(ifc.contains("IFCBEAM"));
         assert!(ifc.contains("IFCCOLUMN"));
+        assert!(ifc.contains("IFCISHAPEPROFILEDEF"));
+        assert!(ifc.contains(",$,$,$);"));
         assert!(ifc.contains("END-ISO-10303-21;"));
 
         let rafter = detail
@@ -1015,5 +1123,13 @@ mod tests {
         assert!(dxf.contains("PROFILE"));
         assert!(dxf.contains("HOLES"));
         assert!(dxf.contains("EOF"));
+
+        let nc1 = export_dstv_nc1(rafter);
+        assert!(nc1.starts_with("ST\n"));
+        assert!(nc1.contains("AK\n"));
+        assert!(nc1.contains("BO\n"));
+        assert!(nc1.contains("SI\n"));
+        assert!(nc1.ends_with("EN\n"));
+        assert_eq!(nc1.matches("\nEN\n").count(), 1);
     }
 }

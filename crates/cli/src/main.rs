@@ -4,6 +4,21 @@ use std::path::Path;
 fn execute() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("project-run") if args.len() == 3 => {
+            let bytes = std::fs::read(&args[1]).map_err(|e| e.to_string())?;
+            let project: EngineeringProject =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let run = openmbs_core::project::process_project(&project)?;
+            openmbs_core::project::export_project(&project, &run, Path::new(&args[2]))?;
+            println!(
+                "{} buildings | {:.1} kg | {} {:.2}\n{}",
+                run.buildings.len(),
+                run.steel_mass_kg,
+                project.base_rates.currency,
+                run.total_minor as f64 / 100.0,
+                run.analysis_scope
+            );
+        }
         Some("new") if args.len() == 2 => {
             let path = Path::new(&args[1]);
             if path.exists() {
@@ -120,7 +135,19 @@ fn execute() -> Result<()> {
                         i.severity, i.rule_id, i.table, i.field, i.actual, i.expected
                     );
                 }
+                if issues
+                    .iter()
+                    .any(|i| i.severity == openmbs_core::inventory::DbSeverity::Error)
+                {
+                    return Err("DBCHECK failed with error-severity findings".into());
+                }
             }
+        }
+        Some("--help") | Some("-h") | Some("help") => {
+            println!("Multi-building batch: openmbs project-run PROJECT_V2 NEW_OUTPUT_FOLDER");
+            println!(
+                "OpenMBS — independent pure-Rust metal-building system\n\nv1 preliminary commands:\n  openmbs new PROJECT\n  openmbs validate PROJECT\n  openmbs run PROJECT NEW_OUTPUT_FOLDER\n  openmbs demo NEW_OUTPUT_FOLDER\n  openmbs optimize PROJECT CATALOG_JSON MAX_TRANSLATION_M OUTPUT_PROJECT\n\nv2 PEB (ASCE 7-22 / AISC 360-16 / Tapered / Connections / IFC4) commands:\n  openmbs peb-new PROJECT_V2\n  openmbs peb-run PROJECT_V2 NEW_OUTPUT_FOLDER\n  openmbs peb-demo NEW_OUTPUT_FOLDER\n  openmbs verify PROJECT_V2\n  openmbs dbcheck PROJECT_V2\n\nDesktop: cargo run -p openmbs-desktop"
+            );
         }
         _ => {
             println!(

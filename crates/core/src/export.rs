@@ -16,6 +16,12 @@ fn csv(s: &str) -> String {
     };
     format!("\"{}\"", safe.replace('"', "\"\""))
 }
+/// RFC 4180 text-cell escaping. Consumers must import untrusted CSV as text
+/// rather than evaluate spreadsheet formulas.
+pub(crate) fn csv_text(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+
 pub fn drawing_svg(p: &Project) -> Result<String> {
     crate::validate(p)?;
     let b = &p.building;

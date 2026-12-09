@@ -484,7 +484,12 @@ pub fn dbcheck(
         });
     } else {
         for b in &db.bolts {
-            if b.hole_diameter_m <= b.diameter_m {
+            if b.diameter_m <= 0.0
+                || b.fnt_pa <= 0.0
+                || b.fnv_pa <= 0.0
+                || b.unit_mass_kg <= 0.0
+                || b.hole_diameter_m <= b.diameter_m
+            {
                 issues.push(DbCheckIssue {
                     rule_id: "DB-008".into(),
                     severity: DbSeverity::Error,
@@ -492,7 +497,10 @@ pub fn dbcheck(
                     record_id: b.id.clone(),
                     field: "hole_diameter_m".into(),
                     actual: format!("{:.4}", b.hole_diameter_m),
-                    expected: format!("> bolt diameter {:.4}", b.diameter_m),
+                    expected: format!(
+                        "> bolt diameter {:.4} and positive strength/mass",
+                        b.diameter_m
+                    ),
                 });
             }
         }
@@ -528,8 +536,74 @@ pub fn dbcheck(
         }
     }
 
-    let finish_codes: HashSet<&str> = db.finishes.iter().map(|f| f.code.as_str()).collect();
+    if db.plate_thicknesses_m.is_empty()
+        || db
+            .plate_thicknesses_m
+            .iter()
+            .any(|t| !t.is_finite() || *t <= 0.0)
+        || db.plate_thicknesses_m.windows(2).any(|w| w[1] <= w[0])
+    {
+        issues.push(DbCheckIssue {
+            rule_id: "DB-012".into(),
+            severity: DbSeverity::Error,
+            table: "plate_thicknesses_m".into(),
+            record_id: "-".into(),
+            field: "plate_thicknesses_m".into(),
+            actual: format!("{:?}", db.plate_thicknesses_m),
+            expected: "non-empty strictly increasing positive thicknesses".into(),
+        });
+    }
+
+    let mut cf_ids = HashSet::new();
+    for cf in &db.cold_formed_profiles {
+        if !cf_ids.insert(cf.id.as_str())
+            || cf.depth_m <= 0.0
+            || cf.flange_width_m <= 0.0
+            || cf.thickness_m <= 0.0
+            || cf.sx_m3 <= 0.0
+            || cf.ix_m4 <= 0.0
+            || !(0.0..=1.0).contains(&cf.ae_ratio)
+        {
+            issues.push(DbCheckIssue {
+                rule_id: "DB-013".into(),
+                severity: DbSeverity::Error,
+                table: "cold_formed_profiles".into(),
+                record_id: cf.id.clone(),
+                field: "profile".into(),
+                actual: format!("d={:.4} ae={:.3}", cf.depth_m, cf.ae_ratio),
+                expected: "unique ID, positive section properties, 0 <= ae_ratio <= 1".into(),
+            });
+        }
+    }
+
+    let mut finish_codes: HashSet<&str> = HashSet::new();
+    for f in &db.finishes {
+        if !finish_codes.insert(f.code.as_str()) {
+            issues.push(DbCheckIssue {
+                rule_id: "DB-014".into(),
+                severity: DbSeverity::Error,
+                table: "finishes".into(),
+                record_id: f.code.clone(),
+                field: "code".into(),
+                actual: "duplicate".into(),
+                expected: "unique finish code".into(),
+            });
+        }
+    }
+
+    let mut rule_ids = HashSet::new();
     for rule in &db.cost_rules {
+        if !rule_ids.insert(rule.id.as_str()) {
+            issues.push(DbCheckIssue {
+                rule_id: "DB-015".into(),
+                severity: DbSeverity::Warning,
+                table: "cost_rules".into(),
+                record_id: rule.id.clone(),
+                field: "id".into(),
+                actual: "duplicate".into(),
+                expected: "unique rule ID".into(),
+            });
+        }
         if let Some(code) = &rule.match_finish_code
             && !finish_codes.contains(code.as_str())
         {
@@ -587,7 +661,7 @@ pub fn resolve_cost_rates(
             continue;
         }
         if let Some(min_m) = rule.min_member_mass_kg_per_m
-            && mass_kg_per_m < min_m
+            && (!mass_kg_per_m.is_finite() || mass_kg_per_m < min_m)
         {
             continue;
         }

@@ -17,11 +17,14 @@ resolver = "2"
 version = "0.2.0"
 edition = "2024"
 license = "MIT"
+description = "Open-source Pre-Engineered Metal Building (PEB) design, tapered FEA (Rust + C++20 + x64 ASM), AISC 360-16 checks, connections, and CAD/IFC4 workbench."
 repository = "https://github.com/kushal-at/OpenMBS"
+keywords = ["metal-building", "structural-engineering", "aisc", "cad", "fea"]
+categories = ["science", "simulation", "visualization", "gui", "command-line-utilities"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 openmbs-units = { path = "crates/units" }
 openmbs-solver = { path = "crates/solver" }
 openmbs-inventory = { path = "crates/inventory" }

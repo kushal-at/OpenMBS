@@ -342,18 +342,24 @@ impl Speed {
     }
 }
 
-/// Format an architectural feet-inches string (e.g. `20'-6.5"`).
+/// Format an architectural feet-inches string (e.g. `20'-6.50"`).
 pub fn format_ft_in(len: Length) -> String {
     let total_in = len.inches();
-    let sign = if total_in < 0.0 { "-" } else { "" };
-    let abs_in = total_in.abs();
-    let mut ft = (abs_in / 12.0).floor() as i64;
-    let mut rem_in = abs_in - (ft as f64) * 12.0;
-    if (rem_in - 12.0).abs() < 1e-4 {
-        ft += 1;
-        rem_in = 0.0;
+    if !total_in.is_finite() {
+        return format!("{total_in:.2}\"");
     }
-    format!("{sign}{ft}'-{rem_in:.2}\"")
+    let total_hundredths = (total_in.abs() * 100.0).round() as i64;
+    if total_hundredths == 0 {
+        return "0'-0.00\"".to_string();
+    }
+    let sign = if total_in < 0.0 { "-" } else { "" };
+    let ft = total_hundredths / 1200;
+    let rem_hundredths = total_hundredths % 1200;
+    format!(
+        "{sign}{ft}'-{}.{:02}\"",
+        rem_hundredths / 100,
+        rem_hundredths % 100
+    )
 }
 
 /// Format length in active unit system.
@@ -403,5 +409,8 @@ mod tests {
     fn architectural_ft_in_formatting() {
         let l = Length::from_in(246.5); // 20'-6.5"
         assert_eq!(format_ft_in(l), "20'-6.50\"");
+        assert_eq!(format_ft_in(Length::from_in(23.996)), "2'-0.00\"");
+        assert_eq!(format_ft_in(Length::from_in(-0.001)), "0'-0.00\"");
+        assert_eq!(format_ft_in(Length::from_in(-18.25)), "-1'-6.25\"");
     }
 }

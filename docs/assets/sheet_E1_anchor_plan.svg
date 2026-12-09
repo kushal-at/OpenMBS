@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840"><rect width="1200" height="840" fill="#f8fafc"/><rect x="20" y="20" width="1160" height="800" fill="none" stroke="#1e293b" stroke-width="2"/><g font-family="Consolas, monospace" fill="#0f172a">
+<text x="40" y="52" font-size="22" font-weight="bold">OPEN MBS — ANCHOR BOLT &amp; FOUNDATION REACTION PLAN (SHEET E1)</text><text x="40" y="76" font-size="12" fill="#475569">Project: OpenMBS Demonstration PEB Warehouse | Rev: 95b216d3b3a4 | Out-to-Out: 78'-8.88" x 118'-1.32" | PRELIMINARY - NOT FOR CONSTRUCTION</text>
+<rect x="110" y="120" width="690" height="460" fill="none" stroke="#0284c7" stroke-width="2" stroke-dasharray="6,4"/>
+<line x1="110" y1="105" x2="110" y2="595" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/><circle cx="110" cy="88" r="11" fill="white" stroke="#0f172a"/><text x="110" y="92" text-anchor="middle" font-size="11">1</text>
+<rect x="105" y="115" width="10" height="10" fill="#0f172a"/><text x="117" y="114" font-size="9">BP1</text>
+<rect x="105" y="575" width="10" height="10" fill="#0f172a"/><text x="117" y="574" font-size="9">BP1</text>
+<text x="167.5" y="608" text-anchor="middle" font-size="10">19'-8.22"</text>
+<line x1="225" y1="105" x2="225" y2="595" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/><circle cx="225" cy="88" r="11" fill="white" stroke="#0f172a"/><text x="225" y="92" text-anchor="middle" font-size="11">2</text>
+<rect x="220" y="115" width="10" height="10" fill="#0f172a"/><text x="232" y="114" font-size="9">BP1</text>
+<rect x="220" y="575" width="10" height="10" fill="#0f172a"/><text x="232" y="574" font-size="9">BP1</text>
+<text x="282.5" y="608" text-anchor="middle" font-size="10">19'-8.22"</text>
+<line x1="340" y1="105" x2="340" y2="595" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/><circle cx="340" cy="88" r="11" fill="white" stroke="#0f172a"/><text x="340" y="92" text-anchor="middle" font-size="11">3</text>
+<rect x="335" y="115" width="10" height="10" fill="#0f172a"/><text x="347" y="114" font-size="9">BP1</text>
+<rect x="335" y="575" width="10" height="10" fill="#0f172a"/><text x="347" y="574" font-size="9">BP1</text>
+<text x="397.5" y="608" text-anchor="middle" font-size="10">19'-8.22"</text>
+<line x1="455" y1="105" x2="455" y2="595" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/><circle cx="455" cy="88" r="11" fill="white" stroke="#0f172a"/><text x="455" y="92" text-anchor="middle" font-size="11">4</text>
+<rect x="450" y="115" width="10" height="10" fill="#0f172a"/><text x="462" y="114" font-size="9">BP1</text>
+<rect x="450" y="575" width="10" height="10" fill="#0f172a"/><text x="462" y="574" font-size="9">BP1</text>
+<text x="512.5" y="608" text-anchor="middle" font-size="10">19'-8.22"</text>
+<line x1="570" y1="105" x2="570" y2="595" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/><circle cx="570" cy="88" r="11" fill="white" stroke="#0f172a"/><text x="570" y="92" text-anchor="middle" font-size="11">5</text>
+<rect x="565" y="115" width="10" height="10" fill="#0f172a"/><text x="577" y="114" font-size="9">BP1</text>
+<rect x="565" y="575" width="10" height="10" fill="#0f172a"/><text x="577" y="574" font-size="9">BP1</text>
+<text x="627.5" y="608" text-anchor="middle" font-size="10">19'-8.22"</text>
+<line x1="685" y1="105" x2="685" y2="595" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/><circle cx="685" cy="88" r="11" fill="white" stroke="#0f172a"/><text x="685" y="92" text-anchor="middle" font-size="11">6</text>
+<rect x="680" y="115" width="10" height="10" fill="#0f172a"/><text x="692" y="114" font-size="9">BP1</text>
+<rect x="680" y="575" width="10" height="10" fill="#0f172a"/><text x="692" y="574" font-size="9">BP1</text>
+<text x="742.5" y="608" text-anchor="middle" font-size="10">19'-8.22"</text>
+<line x1="800" y1="105" x2="800" y2="595" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,4"/><circle cx="800" cy="88" r="11" fill="white" stroke="#0f172a"/><text x="800" y="92" text-anchor="middle" font-size="11">7</text>
+<rect x="795" y="115" width="10" height="10" fill="#0f172a"/><text x="807" y="114" font-size="9">BP1</text>
+<rect x="795" y="575" width="10" height="10" fill="#0f172a"/><text x="807" y="574" font-size="9">BP1</text>
+<line x1="110" y1="112" x2="225" y2="128" stroke="#dc2626" stroke-width="2"/><line x1="110" y1="128" x2="225" y2="112" stroke="#dc2626" stroke-width="2"/>
+<line x1="110" y1="572" x2="225" y2="588" stroke="#dc2626" stroke-width="2"/><line x1="110" y1="588" x2="225" y2="572" stroke="#dc2626" stroke-width="2"/>
+<line x1="685" y1="112" x2="800" y2="128" stroke="#dc2626" stroke-width="2"/><line x1="685" y1="128" x2="800" y2="112" stroke="#dc2626" stroke-width="2"/>
+<line x1="685" y1="572" x2="800" y2="588" stroke="#dc2626" stroke-width="2"/><line x1="685" y1="588" x2="800" y2="572" stroke="#dc2626" stroke-width="2"/>
+<rect x="40" y="645" width="1120" height="120" fill="#f1f5f9" stroke="#cbd5e1"/><text x="55" y="667" font-size="13" font-weight="bold">FOUNDATION &amp; ANCHOR INTERFACE SUMMARY</text>
+<text x="55" y="693" font-size="12">Base Plate: BP1 (380 x 760 x 25 mm) | Anchors: 8x ANCH-M24-600 | Supply Scope (DM81): ByManufacturer</text><text x="55" y="717" font-size="12">Factored Envelope Reactions: Max Compression = 128.5 kN | Max Uplift = 41.9 kN | Max Shear = 112.5 kN</text><text x="55" y="743" font-size="11" fill="#475569">Note: Anchor reactions govern embedment and concrete pier design by foundation engineer of record.</text>
+</g></svg>

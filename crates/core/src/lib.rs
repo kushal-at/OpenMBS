@@ -3,6 +3,7 @@ pub mod export;
 pub mod model;
 pub mod peb;
 pub mod pipeline;
+pub mod project;
 pub mod solver;
 pub mod storage;
 

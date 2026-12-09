@@ -462,13 +462,14 @@ impl BuildingSpec {
             if can.bay_start + can.bay_count > self.bay_lengths_m.len() {
                 return Err(format!("Canopy {} extends beyond building bays", can.id));
             }
-        }
-        for can in &self.canopies {
-            if can.projection_m <= 0.0 || can.bay_count == 0 {
-                return Err(format!("Canopy {} has non-positive geometry", can.id));
-            }
-            if can.bay_start + can.bay_count > self.bay_lengths_m.len() {
-                return Err(format!("Canopy {} extends beyond building bays", can.id));
+            if !can.height_m.is_finite()
+                || can.height_m <= 0.0
+                || can.height_m > self.left_eave_m.max(self.right_eave_m)
+            {
+                return Err(format!(
+                    "Canopy {} height must be within eave height",
+                    can.id
+                ));
             }
         }
         if let Some(ref p) = self.parapet

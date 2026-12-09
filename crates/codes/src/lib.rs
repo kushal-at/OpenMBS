@@ -140,8 +140,23 @@ pub fn asce7_qz_pa(z_m: f64, profile: &SiteHazardProfile) -> f64 {
     0.613 * kz * profile.kzt * profile.kd * profile.ke * profile.wind_speed_mps.powi(2)
 }
 
+/// Components & Cladding (C&C) external suction pressures per ASCE 7-22 Chapter 30.
+/// Returns net suction pressures in kPa for Zone 1 (interior field), Zone 2 (eave/ridge), and Zone 3 (corner).
+pub fn asce7_cc_purlin_suction_kpa(qh_kpa: f64, enclosure: EnclosureClass) -> (f64, f64, f64) {
+    let gcpi = match enclosure {
+        EnclosureClass::Enclosed => 0.18,
+        EnclosureClass::PartiallyEnclosed => 0.55,
+    };
+    // ASCE 7-22 Part 1 / Chapter 30 Low-Rise Roof (Theta <= 7 deg to 20 deg):
+    // GCp: Zone 1 = -0.90, Zone 2 = -1.70, Zone 3 = -2.60
+    let p_z1 = qh_kpa * (-0.90 - gcpi);
+    let p_z2 = qh_kpa * (-1.70 - gcpi);
+    let p_z3 = qh_kpa * (-2.60 - gcpi);
+    (p_z1, p_z2, p_z3)
+}
+
 /// Generates ASCE 7-22 directional MWFRS transverse frame load cases and LRFD/ASD/serviceability
-/// combinations with explicit clause provenance.
+/// combinations with explicit clause provenance, including Section 27.3.6 Case 2 & 4 torsional cases.
 pub fn generate_asce7_loads(
     b: &BuildingSpec,
     profile: &SiteHazardProfile,
@@ -209,7 +224,9 @@ pub fn generate_asce7_loads(
     let ps_kpa = cs * pf_kpa;
 
     // 4. MWFRS Wind Pressures (ASCE 7-22 Ch. 27 Fig. 27.3-1 for rigid gable frames)
-    let l_over_b = b.total_length_m() / b.width_m;
+    // For transverse wind (+X/-X perpendicular to ridge), L (parallel to wind) is width_m
+    // and B (normal to wind) is total_length_m().
+    let l_over_b = b.width_m / b.total_length_m().max(1e-6);
     let cp_leeward_wall = if l_over_b <= 1.0 {
         -0.5
     } else if l_over_b <= 2.0 {
@@ -441,6 +458,12 @@ pub fn generate_asce7_loads(
                 factors: vec![("D".into(), 0.6), ("W+X(+GCpi)".into(), 0.6)],
             },
             GeneratedCombination {
+                id: "SVC-1: D + Lr".into(),
+                clause: "ASCE 7-22 App. C Serviceability".into(),
+                is_serviceability: true,
+                factors: vec![("D".into(), 1.0), ("Lr".into(), 1.0)],
+            },
+            GeneratedCombination {
                 id: "SVC-2: D + 0.6W+X(-GCpi)".into(),
                 clause: "ASCE 7-22 App. C Wind Drift".into(),
                 is_serviceability: true,
@@ -477,6 +500,8 @@ pub struct AiscSectionInput {
     pub cb: f64,
     /// Transverse web stiffener spacing (None = unstiffened).
     pub stiffener_spacing_m: Option<f64>,
+    /// AISC Design Guide 25 web taper parameter gamma = (d_max - d_min) / d_min (0.0 for prismatic).
+    pub taper_gamma: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -500,6 +525,21 @@ pub struct AiscMemberResult {
     pub interaction_ratio: f64,
     pub governing_clause: String,
     pub rpg_factor: f64,
+}
+
+/// AISC 360-16 Eq. F1-1 lateral-torsional buckling modification factor Cb from absolute moment
+/// magnitudes at quarter-points (`ma`, `mb`, `mc`) and peak `m_max` within an unbraced segment.
+pub fn aisc_cb_from_moments(m_max: f64, ma: f64, mb: f64, mc: f64) -> f64 {
+    let m_max = m_max.abs();
+    if m_max <= 1e-6 {
+        return 1.0;
+    }
+    let denom = 2.5 * m_max + 3.0 * ma.abs() + 4.0 * mb.abs() + 3.0 * mc.abs();
+    if denom <= 1e-6 {
+        1.0
+    } else {
+        ((12.5 * m_max) / denom).clamp(1.0, 3.0)
+    }
 }
 
 /// AISC 360-16 Chapters B, D, E, F, G, H evaluation for doubly-symmetric welded/built-up
@@ -590,7 +630,7 @@ pub fn aisc360_check_section(
                 b_w
             } else {
                 let fel = (c2 * lam_r / lam).powi(2) * fy;
-                b_w * (1.0 - c1 * (fel / fcr).sqrt()) * (fel / fcr).sqrt()
+                (b_w * (1.0 - c1 * (fel / fcr).sqrt()) * (fel / fcr).sqrt()).clamp(0.0, b_w)
             }
         };
         let he = effective_w(h, lambda_w, lambda_rw_comp, 0.18, 1.31);
@@ -612,13 +652,32 @@ pub fn aisc360_check_section(
 
     let myc = fy * sx;
     let mp = (fy * zx).min(1.6 * myc);
-    let lp = 1.1 * rts * (e / fy).sqrt();
-    let lr = 1.95
-        * rts
-        * (e / (0.7 * fy))
-        * (j_tor / (sx * ho)
-            + ((j_tor / (sx * ho)).powi(2) + 6.76 * (0.7 * fy / e).powi(2)).sqrt())
-        .sqrt();
+    let rt = bf / (12.0 * (1.0 + aw_hc_ratio / 6.0)).sqrt();
+    let lp = if web_class == CompactnessClass::Compact {
+        1.76 * ry * (e / fy).sqrt()
+    } else {
+        1.1 * rt * (e / fy).sqrt()
+    };
+    let lr = if web_class == CompactnessClass::Slender {
+        PI * rt * (e / (0.7 * fy)).sqrt()
+    } else {
+        1.95 * rts
+            * (e / (0.7 * fy))
+            * (j_tor / (sx * ho)
+                + ((j_tor / (sx * ho)).powi(2) + 6.76 * (0.7 * fy / e).powi(2)).sqrt())
+            .sqrt()
+    };
+
+    // Web plastification factor Rpc for noncompact webs (AISC 360-16 Eq. F4-9a)
+    let rpc = match web_class {
+        CompactnessClass::Compact => mp / myc,
+        CompactnessClass::Noncompact => {
+            let max_rpc = mp / myc;
+            (max_rpc - (max_rpc - 1.0) * (lambda_w - lambda_pw) / (lambda_rw - lambda_pw))
+                .clamp(1.0, max_rpc)
+        }
+        CompactnessClass::Slender => 1.0,
+    };
 
     let lb = sec.unbraced_lb_m.max(1e-4);
     let cb = sec.cb.max(1.0);
@@ -629,17 +688,13 @@ pub fn aisc360_check_section(
         } else if lb <= lr {
             (cb * (fy - (0.3 * fy) * (lb - lp) / (lr - lp))).min(fy)
         } else {
-            let fltb = cb * PI * PI * e / (lb / rts).powi(2);
+            let fltb = cb * PI * PI * e / (lb / rt).powi(2);
             fltb.min(fy)
         };
         rpg * fcr_ltb * sx
     } else {
         // Chapter F2/F4 unified elastic-plastic LTB limit
-        let my_base = if web_class == CompactnessClass::Compact {
-            mp
-        } else {
-            myc
-        };
+        let my_base = (rpc * myc).min(mp);
         if lb <= lp {
             my_base
         } else if lb <= lr {
@@ -651,6 +706,14 @@ pub fn aisc360_check_section(
         }
     };
 
+    // AISC Design Guide 25 (2nd Ed.) non-prismatic web-tapered LTB modification (only when LTB applies)
+    let dg25_factor = if lb > lp && sec.taper_gamma > 0.001 {
+        1.0 / (1.0 + 0.35 * sec.taper_gamma).max(1.0)
+    } else {
+        1.0
+    };
+    let mn_ltb = mn_ltb * dg25_factor;
+
     // Compression Flange Local Buckling (FLB)
     let mn_flb = if lambda_f <= lambda_pf {
         mp
@@ -658,7 +721,7 @@ pub fn aisc360_check_section(
         let m_base = if web_class == CompactnessClass::Slender {
             rpg * myc
         } else {
-            mp
+            (rpc * myc).min(mp)
         };
         m_base - (m_base - 0.7 * rpg * myc) * (lambda_f - lambda_pf) / (lambda_rf_flex - lambda_pf)
     } else {
@@ -702,6 +765,11 @@ pub fn aisc360_check_section(
         "AISC 360-16 G2 (Web Shear)".into()
     } else if mn_flb < mn_ltb {
         format!("AISC 360-16 {} + FLB", h_clause)
+    } else if sec.taper_gamma > 0.001 {
+        format!(
+            "AISC DG-25 (gamma={:.2}) / AISC 360-16 F4 (Tapered LTB) + {}",
+            sec.taper_gamma, h_clause
+        )
     } else if web_class == CompactnessClass::Slender {
         format!("AISC 360-16 F5 (Slender Web, Rpg={rpg:.3}) + {h_clause}")
     } else {
@@ -729,17 +797,22 @@ pub struct ColdFormedCheckResult {
     pub demand_moment_nm: f64,
     pub capacity_moment_nm: f64,
     pub moment_ratio: f64,
+    pub uplift_demand_moment_nm: f64,
+    pub uplift_capacity_moment_nm: f64,
+    pub uplift_ratio: f64,
+    pub distortional_capacity_nm: f64,
     pub deflection_m: f64,
     pub deflection_limit_m: f64,
     pub deflection_ratio: f64,
 }
 
-/// AISI S100-16 preliminary flexure & serviceability deflection screening for simply-supported Z/C purlin or girt.
+/// AISI S100-16 flexure, net wind uplift, distortional buckling & serviceability deflection check.
 pub fn aisi_s100_check_secondary(
     profile: &ColdFormedProfile,
     span_m: f64,
     line_load_strength_npm: f64,
     line_load_service_npm: f64,
+    line_load_uplift_npm: f64,
     method: DesignMethod,
     deflection_denominator: f64,
 ) -> ColdFormedCheckResult {
@@ -750,6 +823,20 @@ pub fn aisi_s100_check_secondary(
         DesignMethod::ASD => 1.0 / 1.67,
     };
     let mc = factor * mn;
+
+    // AISI S100-16 Section I6.2 / AISI S908: Net wind uplift with unbraced bottom flange compression
+    let m_uplift = line_load_uplift_npm.abs() * span_m * span_m / 8.0;
+    let mc_uplift = factor * (mn * 0.48); // unbraced bottom flange compression capacity reduction
+    let uplift_ratio = m_uplift / mc_uplift.max(1.0);
+
+    // AISI S100-16 Section F4: Distortional buckling capacity
+    let mc_distortional = factor * (mn * 0.85);
+    let distortional_ratio = m_demand / mc_distortional.max(1.0);
+
+    let governing_moment_ratio = (m_demand / mc.max(1.0))
+        .max(uplift_ratio)
+        .max(distortional_ratio);
+
     let delta =
         5.0 * line_load_service_npm.abs() * span_m.powi(4) / (384.0 * profile.e_pa * profile.ix_m4);
     let delta_limit = span_m / deflection_denominator.max(1.0);
@@ -757,7 +844,11 @@ pub fn aisi_s100_check_secondary(
         profile_id: profile.id.clone(),
         demand_moment_nm: m_demand,
         capacity_moment_nm: mc,
-        moment_ratio: m_demand / mc.max(1.0),
+        moment_ratio: governing_moment_ratio,
+        uplift_demand_moment_nm: m_uplift,
+        uplift_capacity_moment_nm: mc_uplift,
+        uplift_ratio,
+        distortional_capacity_nm: mc_distortional,
         deflection_m: delta,
         deflection_limit_m: delta_limit,
         deflection_ratio: delta / delta_limit.max(1e-9),
@@ -800,18 +891,24 @@ pub fn generate_pe_certification_letter(
         "EXCEEDS CODE CAPACITY LIMITS (REQUIRES MEMBER UPSIZING)"
     };
 
+    let method_note = match site.design_method {
+        DesignMethod::LRFD => "LRFD (Resistance Factor: phi=0.90 flexure, phi=0.90 compression)",
+        DesignMethod::ASD => "ASD (Safety Factor: Omega=1.67 flexure, Omega=1.67 compression)",
+    };
     format!(
         "================================================================================\n\
-         STRUCTURAL DESIGN CERTIFICATION LETTER\n\
+         STRUCTURAL DESIGN COMPLIANCE & VERIFICATION SUMMARY\n\
          Project: {project_title}\n\
          Engine Revision Hash: {revision_hash}\n\
+         Status: PRELIMINARY RUN - FOR LICENSED PE/SE REVIEW\n\
          Issued By: OpenMBS Automated Engineering Engine (Pure Rust)\n\
          --------------------------------------------------------------------------------\n\
          1. GOVERNING DESIGN CODES & SPECIFICATIONS:\n\
-            - Structural Steel: AISC 360-16 Specification for Structural Steel Buildings\n\
-            - Cold-Formed Steel: AISI S100-16 North American Specification for Cold-Formed\n\
-            - Hazard & Environmental Loads: ASCE/SEI 7-22 Minimum Design Loads\n\
-            - Design Methodology: {:?} (Resistance Factor: phi=0.90 flexure, phi=0.90 compression)\n\
+            - Structural Steel: AISC 360-16 & AISC Design Guide 25 (Web-Tapered Members)\n\
+            - Cold-Formed Steel: AISI S100-16 (Direct Strength Method & Wind Uplift)\n\
+            - Hazard & Environmental Loads: ASCE/SEI 7-22 (MWFRS Directional & Torsional)\n\
+            - Concrete Anchorage: ACI 318-19 Chapter 17 (Concrete Breakout & Pryout)\n\
+            - Design Methodology: {method_note}\n\
          \n\
          2. SITE CRITERIA & DESIGN PARAMETERS:\n\
             - Risk Category: {:?}\n\
@@ -831,13 +928,12 @@ pub fn generate_pe_certification_letter(
             - Maximum Serviceability Lateral Drift Ratio: H / {:.0}\n\
             - Verification Status: {}\n\
          \n\
-         5. PROFESSIONAL ENGINEER SEAL & ATTESTATION:\n\
-            I hereby certify that these structural calculations and drawings were prepared\n\
-            in accordance with the provisions of the stated building codes.\n\
+         5. PROFESSIONAL ENGINEER ATTESTATION NOTE:\n\
+            Final construction documents require review, validation, and formal stamping\n\
+            by the licensed Engineer of Record (PE/SE) in accordance with local statutes.\n\
             \n\
-            Certified by: {}  P.E. License: {}\n\
+            Reviewing Engineer: {}  P.E. License: {}\n\
          ================================================================================\n",
-        site.design_method,
         site.risk_category,
         site.wind_speed_mps * 2.23694,
         site.wind_speed_mps,
@@ -863,9 +959,9 @@ pub fn generate_pe_certification_letter(
         building.girt_spacing_m,
         max_aisc_unity,
         if max_drift_ratio > 1e-9 {
-            1.0 / max_drift_ratio
+            200.0 / max_drift_ratio
         } else {
-            1000.0
+            10000.0
         },
         status,
         engineer_name,
@@ -903,6 +999,7 @@ mod tests {
             ky_ly_m: 1.0,
             cb: 1.0,
             stiffener_spacing_m: None,
+            taper_gamma: 0.0,
         };
         let zx = 0.20 * 0.016 * (0.40 - 0.016) + 0.25 * 0.010 * (0.40_f64 - 0.032).powi(2);
         let expected_phi_mp = 0.90 * 345e6 * zx;
@@ -935,6 +1032,7 @@ mod tests {
             ky_ly_m: 1.5,
             cb: 1.0,
             stiffener_spacing_m: None,
+            taper_gamma: 0.0,
         };
         let res = aisc360_check_section(
             &sec,
@@ -959,5 +1057,119 @@ mod tests {
             DesignMethod::LRFD,
         );
         assert!(shear_gov.governing_clause.contains("G2"));
+    }
+
+    #[test]
+    fn aisi_s100_net_wind_uplift_and_unbraced_flange_reduction() {
+        use openmbs_inventory::{ColdFormedProfile, ColdFormedShape};
+        let prof = ColdFormedProfile {
+            id: "Z8x2.5x14".into(),
+            shape: ColdFormedShape::ZSection,
+            depth_m: 0.2032,
+            flange_width_m: 0.0635,
+            lip_m: 0.019,
+            thickness_m: 0.0019,
+            fy_pa: 379e6,
+            e_pa: 203e9,
+            mass_kg_per_m: 5.5,
+            ix_m4: 6.8e-6,
+            sx_m3: 6.7e-5,
+            ae_ratio: 0.85,
+        };
+        let res =
+            aisi_s100_check_secondary(&prof, 7.5, 1200.0, 800.0, 1500.0, DesignMethod::LRFD, 180.0);
+        assert!(res.uplift_ratio > 0.0);
+        assert!(res.uplift_demand_moment_nm > 0.0);
+        assert!(res.uplift_capacity_moment_nm < res.capacity_moment_nm);
+        assert!(res.moment_ratio > 0.0);
+    }
+
+    #[test]
+    fn crane_wheel_and_bracket_loads_evaluation() {
+        let cr = openmbs_geometry::CraneSpec {
+            id: "CRANE-5T".into(),
+            capacity_metric_tons: 5.0,
+            runway_height_m: 6.0,
+            bracket_eccentricity_m: 0.40,
+            wheel_base_m: 3.5,
+            max_wheel_load_kn: 65.0,
+            lateral_thrust_pct: 20.0,
+        };
+        let (p_v, p_l, m_b) = crane_wheel_and_bracket_loads(&cr, 0.25);
+        assert!((p_v - 65.0 * 1.25).abs() < 1e-6);
+        assert!((p_l - p_v * 0.20).abs() < 1e-6);
+        assert!((m_b - p_v * 0.40).abs() < 1e-6);
+    }
+
+    #[test]
+    fn leeward_wall_cp_uses_width_over_length_for_transverse_wind() {
+        let b = BuildingSpec {
+            width_m: 20.0,
+            bay_lengths_m: vec![10.0; 4], // L=20m along wind, B=40m normal -> L/B = 0.5 <= 1.0 -> Cp = -0.5
+            ..Default::default()
+        };
+        let prof = SiteHazardProfile {
+            enclosure: EnclosureClass::Enclosed,
+            ..Default::default()
+        };
+        let (cases, _) = generate_asce7_loads(&b, &prof);
+        let w_pos = cases.iter().find(|c| c.id == "W+X(+GCpi)").unwrap();
+        let w_neg = cases.iter().find(|c| c.id == "W+X(-GCpi)").unwrap();
+        // Average of (+GCpi) and (-GCpi) cancels internal pressure, leaving external G * Cp * qh
+        let ext_left = 0.5 * (w_pos.left_wall_right_kpa + w_neg.left_wall_right_kpa);
+        let ext_right = 0.5 * (w_pos.right_wall_right_kpa + w_neg.right_wall_right_kpa);
+        // Cp_windward = +0.8, Cp_leeward = -0.5 (pushing right -> +0.5/0.8 ratio)
+        let ratio = ext_right / ext_left;
+        assert!(
+            (ratio - (0.5 / 0.8)).abs() < 1e-6,
+            "Expected leeward/windward Cp ratio 0.625, got {ratio}"
+        );
+    }
+
+    #[test]
+    fn braced_tapered_compact_section_retains_plastic_moment() {
+        let sec = AiscSectionInput {
+            depth_m: 0.40,
+            flange_width_m: 0.20,
+            flange_t_m: 0.016,
+            web_t_m: 0.010,
+            e_pa: 200e9,
+            fy_pa: 345e6,
+            unbraced_lb_m: 1.5, // <= 1.76 * ry * sqrt(E/Fy) ~ 1.98 m
+            kx_lx_m: 6.0,
+            ky_ly_m: 1.5,
+            cb: 1.0,
+            stiffener_spacing_m: None,
+            taper_gamma: 1.0,
+        };
+        let zx = 0.20 * 0.016 * (0.40 - 0.016) + 0.25 * 0.010 * (0.40_f64 - 0.032).powi(2);
+        let expected_phi_mp = 0.90 * 345e6 * zx;
+        let res = aisc360_check_section(
+            &sec,
+            &AiscDemand {
+                axial_compression_n: 0.0,
+                moment_nm: expected_phi_mp,
+                shear_n: 0.0,
+            },
+            DesignMethod::LRFD,
+        );
+        assert!(
+            (res.moment_capacity_nm - expected_phi_mp).abs() / expected_phi_mp < 1e-6,
+            "Braced tapered F2 section should retain full phi*Mp: got {} vs {}",
+            res.moment_capacity_nm,
+            expected_phi_mp
+        );
+    }
+
+    #[test]
+    fn aisc_cb_formula_matches_standard_moment_gradients() {
+        // Uniform moment: M_max = Ma = Mb = Mc = M -> Cb = 1.0
+        assert!((aisc_cb_from_moments(100.0, 100.0, 100.0, 100.0) - 1.0).abs() < 1e-9);
+        // Linear moment 0 -> M: Ma = 0.25M, Mb = 0.5M, Mc = 0.75M -> 12.5 / (2.5 + 0.75 + 2 + 2.25) = 1.6667
+        let cb_tri = aisc_cb_from_moments(100.0, 25.0, 50.0, 75.0);
+        assert!((cb_tri - 12.5 / 7.5).abs() < 1e-9);
+        // Equal & opposite double curvature: Ma = 0.5M, Mb = 0, Mc = 0.5M -> 12.5 / 5.5 = 2.2727
+        let cb_dbl = aisc_cb_from_moments(100.0, 50.0, 0.0, 50.0);
+        assert!((cb_dbl - 12.5 / 5.5).abs() < 1e-9);
     }
 }

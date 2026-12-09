@@ -95,6 +95,7 @@ pub struct BasePlateDesign {
     pub max_uplift_n: f64,
     pub max_compression_n: f64,
     pub max_shear_n: f64,
+    pub max_moment_nm: f64,
     pub anchor_utilization: f64,
     pub plate_utilization: f64,
 }
@@ -209,7 +210,7 @@ pub fn design_end_plate(
     }
 }
 
-/// Designs a column base plate & anchor rod layout using AISC Design Guide 1 simplified checks.
+/// Designs a column base plate & anchor rod layout using AISC Design Guide 1 and ACI 318-19 Chapter 17.
 #[allow(clippy::too_many_arguments)]
 pub fn design_base_plate(
     location: &str,
@@ -218,14 +219,22 @@ pub fn design_base_plate(
     compression_n: f64,
     uplift_n: f64,
     shear_n: f64,
+    moment_nm: f64,
     anchor_scope: AnchorSupplyScope,
     db: &CompanyDatabase,
     method: DesignMethod,
 ) -> BasePlateDesign {
-    let anchor = db
-        .anchor_rods
-        .first()
-        .expect("dbcheck ensures anchor records");
+    let fallback_anchor = openmbs_inventory::AnchorRodSpec {
+        id: "BY-OTHERS".into(),
+        grade: "ASTM F1554 Gr 36".into(),
+        diameter_m: 0.0254,
+        length_m: 0.60,
+        embedment_m: 0.45,
+        unit_mass_kg: 2.5,
+        fnt_pa: 310e6,
+        fnv_pa: 186e6,
+    };
+    let anchor = db.anchor_rods.first().unwrap_or(&fallback_anchor);
     let mat = db.materials.first().cloned().unwrap_or_default();
     let phi_b = match method {
         DesignMethod::LRFD => 0.75,
@@ -235,21 +244,86 @@ pub fn design_base_plate(
         DesignMethod::LRFD => 0.90,
         DesignMethod::ASD => 1.0 / 1.67,
     };
+    let phi_concrete = match method {
+        DesignMethod::LRFD => 0.70,
+        DesignMethod::ASD => 0.70 / 1.40,
+    };
+    let phi_c = match method {
+        DesignMethod::LRFD => 0.65,
+        DesignMethod::ASD => 0.65 / 1.40,
+    };
 
     let ab = std::f64::consts::PI * anchor.diameter_m * anchor.diameter_m / 4.0;
-    let t_cap = phi_b * anchor.fnt_pa * ab;
-    let v_cap = phi_b * anchor.fnv_pa * ab;
-    let anchor_count = if uplift_n.abs() > 2.0 * t_cap { 6 } else { 4 };
+    let t_cap_steel = phi_b * anchor.fnt_pa * ab;
+    let v_cap_steel = phi_b * anchor.fnv_pa * ab;
 
-    let plate_w = (col_bf_m + 0.14).max(0.30);
-    let plate_l = (col_depth_m + 0.14).max(0.35);
-    let cantilever = 0.07;
-    let bearing_stress = compression_n.abs() / (plate_w * plate_l);
-    let req_tp = cantilever * ((2.0 * bearing_stress) / (phi_y * mat.fy_pa)).sqrt();
-    let tp = select_plate_thickness(req_tp.max(0.012), &db.plate_thicknesses_m);
+    // ACI 318-19 Chapter 17 group concrete breakout & pryout evaluation:
+    // Foundation concrete f'c = 25 MPa, anchor embedment from database record.
+    let fc_pa: f64 = 25.0e6;
+    let hef_mm: f64 = if anchor.embedment_m > 0.0 {
+        anchor.embedment_m * 1000.0
+    } else {
+        300.0
+    };
+    // ACI 318-19 Eq. 17.6.2.2.1: Basic concrete breakout Nb = 10.0 * sqrt(f'c_MPa) * hef_mm^1.5 (N)
+    let n_b = 10.0 * (fc_pa / 1.0e6).sqrt() * hef_mm.powf(1.5);
+    let n_cbg = phi_concrete * n_b; // Group concrete breakout in tension
+    let v_cbg = 2.0 * n_cbg; // ACI 318-19 Sec. 17.7.3 group concrete pryout (k_cp = 2.0 for hef >= 65mm)
 
-    let anchor_util = (uplift_n.abs() / (anchor_count as f64 * t_cap))
-        + (shear_n.abs() / (anchor_count as f64 * v_cap));
+    let plate_w = (col_bf_m + 0.16).max(0.35);
+    let plate_l = (col_depth_m + 0.16).max(0.40);
+    let m_abs = moment_nm.abs();
+    let p_comp = compression_n.max(0.0);
+    let net_uplift = uplift_n.abs();
+
+    // AISC Design Guide 1 (DG-1): Base plates with eccentric overturning moments
+    let kern = plate_l / 6.0;
+    let large_ecc = p_comp <= 1.0 || (m_abs / p_comp) > kern;
+
+    let (req_tp, anchor_tens_demand, anchor_count, tension_bolts) = if !large_ecc {
+        // Small eccentricity: trapezoidal concrete bearing pressure distribution
+        let e = m_abs / p_comp.max(1.0);
+        let q_max = (p_comp / (plate_w * plate_l)) * (1.0 + 6.0 * e / plate_l);
+        let cantilever = ((plate_l - col_depth_m) / 2.0).max(0.07);
+        let tp = cantilever * ((2.0 * q_max) / (phi_y * mat.fy_pa)).sqrt();
+        let n_anchors = if net_uplift > 2.0 * t_cap_steel { 6 } else { 4 };
+        (tp, net_uplift, n_anchors, n_anchors)
+    } else {
+        // Large eccentricity: triangular bearing stress block with anchor rod tension couple (DG-1 Eq. 3.3.13)
+        let d_prime = (plate_l / 2.0 - 0.05).max(0.10);
+        let fp_max = phi_c * 0.85 * fc_pa;
+        let half_plus_d = plate_l / 2.0 + d_prime;
+        let disc =
+            (half_plus_d.powi(2) - 2.0 * (p_comp * d_prime + m_abs) / (fp_max * plate_w)).max(0.0);
+        let a_bearing = (half_plus_d - disc.sqrt()).clamp(0.04, plate_l - 0.05);
+        let t_anchor = (fp_max * plate_w * a_bearing - p_comp).max(net_uplift);
+
+        let m_cantilever = ((plate_l - col_depth_m) / 2.0).max(0.07);
+        let m_pl_bearing = fp_max * m_cantilever * m_cantilever / 2.0;
+        let m_pl_tension = t_anchor * 0.05 / plate_w;
+        let m_governing = m_pl_bearing.max(m_pl_tension);
+        let tp = ((4.0 * m_governing) / (phi_y * mat.fy_pa)).sqrt();
+        let n_anchors = if t_anchor > 3.0 * t_cap_steel {
+            8
+        } else if t_anchor > 1.5 * t_cap_steel {
+            6
+        } else {
+            4
+        };
+        let t_bolts = (n_anchors / 2).max(2);
+        (tp, t_anchor, n_anchors, t_bolts)
+    };
+
+    let tp = select_plate_thickness(req_tp.max(0.016), &db.plate_thicknesses_m);
+    let tension_per_bolt = anchor_tens_demand / (tension_bolts as f64);
+    let shear_per_bolt = shear_n.abs() / (anchor_count as f64);
+
+    // ACI 318-19 Section 17.8: Combined tension and shear interaction (steel per-bolt & concrete group)
+    let steel_util = (tension_per_bolt / t_cap_steel.max(1.0)).powf(1.67)
+        + (shear_per_bolt / v_cap_steel.max(1.0)).powf(1.67);
+    let concrete_util = (anchor_tens_demand / n_cbg.max(1.0)).powf(1.67)
+        + (shear_n.abs() / v_cbg.max(1.0)).powf(1.67);
+    let anchor_util = steel_util.max(concrete_util);
 
     BasePlateDesign {
         location: location.into(),
@@ -259,9 +333,10 @@ pub fn design_base_plate(
         plate_width_m: plate_w,
         plate_length_m: plate_l,
         plate_thickness_m: tp,
-        max_uplift_n: uplift_n.abs(),
-        max_compression_n: compression_n.abs(),
+        max_uplift_n: net_uplift,
+        max_compression_n: p_comp,
         max_shear_n: shear_n.abs(),
+        max_moment_nm: m_abs,
         anchor_utilization: anchor_util,
         plate_utilization: (req_tp / tp).powi(2),
     }
@@ -282,6 +357,7 @@ pub fn build_detail_model(
     max_base_comp_n: f64,
     max_base_uplift_n: f64,
     max_shear_n: f64,
+    max_base_moment_nm: f64,
     method: DesignMethod,
 ) -> DetailModel {
     let mut parts = Vec::new();
@@ -292,12 +368,32 @@ pub fn build_detail_model(
         .cloned()
         .unwrap_or_default();
     let density = mat.density_kg_m3;
-    let bolt = db.bolts.first().expect("bolts configured");
-    let anchor = db.anchor_rods.first().expect("anchors configured");
+    let fallback_bolt = openmbs_inventory::BoltSpec {
+        id: "M20-A325".into(),
+        grade: "ASTM F3125 Gr A325".into(),
+        diameter_m: 0.020,
+        hole_diameter_m: 0.022,
+        fnt_pa: 620e6,
+        fnv_pa: 372e6,
+        unit_mass_kg: 0.35,
+    };
+    let bolt = db.bolts.first().unwrap_or(&fallback_bolt);
+    let fallback_anchor = openmbs_inventory::AnchorRodSpec {
+        id: "BY-OTHERS".into(),
+        grade: "ASTM F1554 Gr 36".into(),
+        diameter_m: 0.0254,
+        length_m: 0.60,
+        embedment_m: 0.45,
+        unit_mass_kg: 2.5,
+        fnt_pa: 310e6,
+        fnv_pa: 186e6,
+    };
+    let anchor = db.anchor_rods.first().unwrap_or(&fallback_anchor);
 
+    // Rafter sections taper from depth_start_m (ridge) to depth_end_m (eave/knee).
     let eave_plate = design_end_plate(
         "Eave Knee Splice",
-        rafter_sec.depth_start_m,
+        rafter_sec.depth_end_m,
         rafter_sec.flange_width_m,
         rafter_sec.flange_thickness_m,
         max_knee_moment_nm,
@@ -307,7 +403,7 @@ pub fn build_detail_model(
     );
     let ridge_plate = design_end_plate(
         "Ridge Splice",
-        rafter_sec.depth_end_m,
+        rafter_sec.depth_start_m,
         rafter_sec.flange_width_m,
         rafter_sec.flange_thickness_m,
         max_ridge_moment_nm,
@@ -322,6 +418,7 @@ pub fn build_detail_model(
         max_base_comp_n,
         max_base_uplift_n,
         max_shear_n,
+        max_base_moment_nm,
         anchor_scope,
         db,
         method,
@@ -329,20 +426,48 @@ pub fn build_detail_model(
 
     let frame_ys = b.frame_y_positions();
     let frame_pts = b.frame_points_xz();
-    let col_holes = vec![
-        HoleSpec {
-            x_from_start_m: 0.05,
-            y_offset_m: 0.06,
-            diameter_m: anchor.diameter_m + 0.006,
-            note: "Anchor bolt hole".into(),
-        },
-        HoleSpec {
-            x_from_start_m: b.left_eave_m - 0.06,
-            y_offset_m: 0.05,
-            diameter_m: bolt.hole_diameter_m,
-            note: "Knee flange splice hole".into(),
-        },
-    ];
+    let make_col_holes = |col_len: f64| -> Vec<HoleSpec> {
+        vec![
+            HoleSpec {
+                x_from_start_m: 0.05,
+                y_offset_m: 0.06,
+                diameter_m: anchor.diameter_m + 0.006,
+                note: "Base plate anchor slot".into(),
+            },
+            HoleSpec {
+                x_from_start_m: (col_len - 0.06).max(0.10),
+                y_offset_m: 0.05,
+                diameter_m: bolt.hole_diameter_m,
+                note: "Knee flange splice hole".into(),
+            },
+        ]
+    };
+    let make_rafter_holes = |raf_len: f64| -> Vec<HoleSpec> {
+        let mut holes = vec![
+            HoleSpec {
+                x_from_start_m: 0.06,
+                y_offset_m: 0.05,
+                diameter_m: bolt.hole_diameter_m,
+                note: "Knee moment splice hole".into(),
+            },
+            HoleSpec {
+                x_from_start_m: (raf_len - 0.06).max(0.10),
+                y_offset_m: 0.05,
+                diameter_m: bolt.hole_diameter_m,
+                note: "Ridge moment splice hole".into(),
+            },
+        ];
+        let num_purlin_clips = (raf_len / b.purlin_spacing_m.max(1.0)).floor() as usize;
+        for pi in 1..num_purlin_clips {
+            holes.push(HoleSpec {
+                x_from_start_m: pi as f64 * b.purlin_spacing_m,
+                y_offset_m: 0.04,
+                diameter_m: 0.014,
+                note: "Purlin connection clip hole".into(),
+            });
+        }
+        holes
+    };
 
     for (fi, &y) in frame_ys.iter().enumerate() {
         let is_end = fi == 0 || fi == frame_ys.len() - 1;
@@ -371,13 +496,13 @@ pub fn build_detail_model(
                     length_m: top_z,
                     mass_kg: top_z * 26.0,
                     bbox: Aabb3::from_points([x, y, 0.0], [x, y, top_z], 0.10),
-                    holes: col_holes.clone(),
+                    holes: make_col_holes(top_z),
                     weld_note: Some("6mm fillet base & cap plate".into()),
                 });
             }
         } else {
-            // Rigid Frame Line: Left/Right Columns + Left/Right Rafters
-            for (tag, mark, cat, a_xz, b_xz, sec, plate_ref) in [
+            // Rigid Frame Line: Left/Right Columns (base->eave) + Left/Right Rafters (eave->ridge)
+            for (tag, mark, cat, a_xz, b_xz, sec, d_start, d_end, plate_ref) in [
                 (
                     "CL",
                     "C1",
@@ -385,6 +510,8 @@ pub fn build_detail_model(
                     frame_pts[0],
                     frame_pts[1],
                     column_sec,
+                    column_sec.depth_start_m,
+                    column_sec.depth_end_m,
                     &eave_plate,
                 ),
                 (
@@ -394,6 +521,8 @@ pub fn build_detail_model(
                     frame_pts[4],
                     frame_pts[3],
                     column_sec,
+                    column_sec.depth_start_m,
+                    column_sec.depth_end_m,
                     &eave_plate,
                 ),
                 (
@@ -403,6 +532,8 @@ pub fn build_detail_model(
                     frame_pts[1],
                     frame_pts[2],
                     rafter_sec,
+                    rafter_sec.depth_end_m,
+                    rafter_sec.depth_start_m,
                     &ridge_plate,
                 ),
                 (
@@ -412,6 +543,8 @@ pub fn build_detail_model(
                     frame_pts[3],
                     frame_pts[2],
                     rafter_sec,
+                    rafter_sec.depth_end_m,
+                    rafter_sec.depth_start_m,
                     &ridge_plate,
                 ),
             ] {
@@ -429,13 +562,17 @@ pub fn build_detail_model(
                     location_tag: loc.clone(),
                     start_m: [a_xz[0], y, a_xz[1]],
                     end_m: [b_xz[0], y, b_xz[1]],
-                    depth_start_m: sec.depth_start_m,
-                    depth_end_m: sec.depth_end_m,
+                    depth_start_m: d_start,
+                    depth_end_m: d_end,
                     width_m: sec.flange_width_m,
                     length_m: len,
                     mass_kg: mass,
                     bbox: Aabb3::from_points([a_xz[0], y, a_xz[1]], [b_xz[0], y, b_xz[1]], pad),
-                    holes: col_holes.clone(),
+                    holes: if cat == PartCategory::PrimaryColumn {
+                        make_col_holes(len)
+                    } else {
+                        make_rafter_holes(len)
+                    },
                     weld_note: Some(format!(
                         "{:.0}mm continuous web-to-flange + {:.0}mm end-plate weld",
                         sec.web_thickness_m * 1000.0,
@@ -474,8 +611,17 @@ pub fn build_detail_model(
                     weld_note: None,
                 });
 
-                // Add splice bolts
+                // Add splice bolts with realistic AISC DG-4 coordinates (pitch, gage, edge clearance)
+                let gage_half = 0.055; // 110mm transverse bolt gauge
+                let pitch_row = 0.080; // 80mm vertical bolt pitch
                 for b_idx in 0..plate_ref.bolt_count {
+                    let y_bolt = if b_idx % 2 == 0 {
+                        y - gage_half
+                    } else {
+                        y + gage_half
+                    };
+                    let row_idx = (b_idx / 2) as f64;
+                    let z_offset = (row_idx * pitch_row) - (plate_ref.plate_height_m * 0.35);
                     parts.push(PartOccurrence {
                         occurrence_id: format!("FL{}-{tag}-B{}", fi + 1, b_idx + 1),
                         piece_mark: bolt.id.clone(),
@@ -485,17 +631,17 @@ pub fn build_detail_model(
                         material_id: bolt.grade.clone(),
                         finish_code: "GALV-HD".into(),
                         location_tag: loc.clone(),
-                        start_m: [b_xz[0], y, b_xz[1]],
-                        end_m: [b_xz[0], y, b_xz[1]],
+                        start_m: [b_xz[0], y_bolt, b_xz[1] + z_offset],
+                        end_m: [b_xz[0], y_bolt, b_xz[1] + z_offset + 0.08],
                         depth_start_m: bolt.diameter_m,
                         depth_end_m: bolt.diameter_m,
                         width_m: bolt.diameter_m,
                         length_m: 0.08,
                         mass_kg: bolt.unit_mass_kg,
                         bbox: Aabb3::from_points(
-                            [b_xz[0], y, b_xz[1]],
-                            [b_xz[0], y, b_xz[1]],
-                            0.03,
+                            [b_xz[0] - 0.02, y_bolt - 0.02, b_xz[1] + z_offset - 0.02],
+                            [b_xz[0] + 0.02, y_bolt + 0.02, b_xz[1] + z_offset + 0.10],
+                            0.01,
                         ),
                         holes: vec![],
                         weld_note: None,
@@ -575,6 +721,9 @@ pub fn build_detail_model(
             ("RR", right_purlin_lines, frame_pts[3], frame_pts[2]),
         ] {
             for row in 0..lines {
+                if slope_tag == "RR" && row == lines - 1 {
+                    continue; // Avoid duplicating the ridge purlin already emitted for LR
+                }
                 let t = row as f64 / (lines - 1).max(1) as f64;
                 let x = p0[0] * (1.0 - t) + p1[0] * t;
                 let z = p0[1] * (1.0 - t) + p1[1] * t;
@@ -595,7 +744,38 @@ pub fn build_detail_model(
                     length_m: purlin_len,
                     mass_kg: purlin_len * b.secondary_kg_per_m,
                     bbox: Aabb3::from_points([x, y0, z + 0.05], [x, y1, z + 0.05], 0.04),
-                    holes: vec![],
+                    holes: vec![
+                        HoleSpec {
+                            x_from_start_m: 0.05,
+                            y_offset_m: 0.04,
+                            diameter_m: 0.014,
+                            note: "Continuous nested lap slot (start)".into(),
+                        },
+                        HoleSpec {
+                            x_from_start_m: 0.15,
+                            y_offset_m: 0.04,
+                            diameter_m: 0.014,
+                            note: "Lap splice bolt hole".into(),
+                        },
+                        HoleSpec {
+                            x_from_start_m: purlin_len * 0.5,
+                            y_offset_m: 0.05,
+                            diameter_m: 0.014,
+                            note: "Anti-sag rod bridging hole".into(),
+                        },
+                        HoleSpec {
+                            x_from_start_m: purlin_len - 0.15,
+                            y_offset_m: 0.04,
+                            diameter_m: 0.014,
+                            note: "Lap splice bolt hole".into(),
+                        },
+                        HoleSpec {
+                            x_from_start_m: purlin_len - 0.05,
+                            y_offset_m: 0.04,
+                            diameter_m: 0.014,
+                            note: "Continuous nested lap slot (end)".into(),
+                        },
+                    ],
                     weld_note: None,
                 });
             }
@@ -812,231 +992,6 @@ pub fn build_detail_model(
                     weld_note: None,
                 });
             }
-        }
-    }
-
-    // Lean-to extensions (F-0004)
-    for lt in &b.lean_tos {
-        for bay_step in 0..=lt.bay_count {
-            let bay_idx = lt.bay_start + bay_step;
-            if bay_idx <= b.bay_lengths_m.len() {
-                let y = frame_ys[bay_idx];
-                let (x_attach, x_post) = match lt.wall {
-                    WallSide::LeftSidewall => (0.0, -lt.span_m),
-                    _ => (b.width_m, b.width_m + lt.span_m),
-                };
-                let z_attach = if lt.wall == WallSide::LeftSidewall {
-                    b.left_eave_m
-                } else {
-                    b.right_eave_m
-                };
-                let z_post = lt.eave_height_m;
-                parts.push(PartOccurrence {
-                    occurrence_id: format!("LT-{}-COL-{}", lt.id, bay_idx + 1),
-                    piece_mark: format!("LT-C-{:.2}", z_post),
-                    assembly_mark: format!("LT-{}", lt.id),
-                    category: PartCategory::LeanToMember,
-                    description: format!("Lean-to {} post", lt.id),
-                    material_id: "ASTM A572-50".into(),
-                    finish_code: finish_code.into(),
-                    location_tag: format!("Lean-to {}", lt.id),
-                    start_m: [x_post, y, 0.0],
-                    end_m: [x_post, y, z_post],
-                    depth_start_m: 0.20,
-                    depth_end_m: 0.20,
-                    width_m: 0.15,
-                    length_m: z_post,
-                    mass_kg: z_post * 25.0,
-                    bbox: Aabb3::from_points([x_post, y, 0.0], [x_post, y, z_post], 0.10),
-                    holes: vec![],
-                    weld_note: None,
-                });
-                let r_len = (lt.span_m.powi(2) + (z_attach - z_post).powi(2)).sqrt();
-                parts.push(PartOccurrence {
-                    occurrence_id: format!("LT-{}-RAF-{}", lt.id, bay_idx + 1),
-                    piece_mark: format!("LT-R-{:.2}", r_len),
-                    assembly_mark: format!("LT-{}", lt.id),
-                    category: PartCategory::LeanToMember,
-                    description: format!("Lean-to {} rafter", lt.id),
-                    material_id: "ASTM A572-50".into(),
-                    finish_code: finish_code.into(),
-                    location_tag: format!("Lean-to {}", lt.id),
-                    start_m: [x_attach, y, z_attach],
-                    end_m: [x_post, y, z_post],
-                    depth_start_m: 0.25,
-                    depth_end_m: 0.25,
-                    width_m: 0.15,
-                    length_m: r_len,
-                    mass_kg: r_len * 30.0,
-                    bbox: Aabb3::from_points([x_attach, y, z_attach], [x_post, y, z_post], 0.10),
-                    holes: vec![],
-                    weld_note: None,
-                });
-            }
-        }
-    }
-
-    // Canopies & Overhangs (F-0001, F-0112)
-    for can in &b.canopies {
-        for bay_step in 0..=can.bay_count {
-            let bay_idx = can.bay_start + bay_step;
-            if bay_idx <= b.bay_lengths_m.len() {
-                let y = frame_ys[bay_idx];
-                let (x_in, x_out) = match can.wall {
-                    WallSide::LeftSidewall => (0.0, -can.projection_m),
-                    _ => (b.width_m, b.width_m + can.projection_m),
-                };
-                let z = can.height_m;
-                parts.push(PartOccurrence {
-                    occurrence_id: format!("CAN-{}-BRK-{}", can.id, bay_idx + 1),
-                    piece_mark: format!("CAN-B-{:.2}", can.projection_m),
-                    assembly_mark: format!("CAN-{}", can.id),
-                    category: PartCategory::CanopyMember,
-                    description: format!("Canopy {} cantilever bracket", can.id),
-                    material_id: "ASTM A36".into(),
-                    finish_code: finish_code.into(),
-                    location_tag: format!("Canopy {}", can.id),
-                    start_m: [x_in, y, z],
-                    end_m: [x_out, y, z],
-                    depth_start_m: 0.20,
-                    depth_end_m: 0.12,
-                    width_m: 0.10,
-                    length_m: can.projection_m,
-                    mass_kg: can.projection_m * 18.0,
-                    bbox: Aabb3::from_points([x_in, y, z], [x_out, y, z], 0.08),
-                    holes: vec![],
-                    weld_note: None,
-                });
-            }
-        }
-    }
-
-    // Parapet systems (F-0075, F-0114)
-    if let Some(ref para) = b.parapet
-        && para.sidewalls
-    {
-        for (tag, x, eave_h) in [("L", 0.0, b.left_eave_m), ("R", b.width_m, b.right_eave_m)] {
-            for (fi, &y) in frame_ys.iter().enumerate() {
-                parts.push(PartOccurrence {
-                    occurrence_id: format!("PARA-{tag}-STUB-{}", fi + 1),
-                    piece_mark: format!("PAR-STUB-{:.2}", para.height_m),
-                    assembly_mark: format!("PARA-{}", tag),
-                    category: PartCategory::ParapetMember,
-                    description: "Parapet vertical support stub".into(),
-                    material_id: "ASTM A36".into(),
-                    finish_code: finish_code.into(),
-                    location_tag: format!("Parapet {tag}"),
-                    start_m: [x, y, eave_h],
-                    end_m: [x, y, eave_h + para.height_m],
-                    depth_start_m: 0.15,
-                    depth_end_m: 0.15,
-                    width_m: 0.10,
-                    length_m: para.height_m,
-                    mass_kg: para.height_m * 12.0,
-                    bbox: Aabb3::from_points([x, y, eave_h], [x, y, eave_h + para.height_m], 0.06),
-                    holes: vec![],
-                    weld_note: None,
-                });
-            }
-        }
-    }
-
-    // Crane runway beams and brackets (F-0118, F-0119)
-    for cr in &b.cranes {
-        for (tag, x_col) in [("L", 0.0), ("R", b.width_m)] {
-            let x_brk = if tag == "L" {
-                cr.bracket_eccentricity_m
-            } else {
-                b.width_m - cr.bracket_eccentricity_m
-            };
-            for (fi, &y) in frame_ys.iter().enumerate() {
-                parts.push(PartOccurrence {
-                    occurrence_id: format!("CRN-{tag}-BRK-{}", fi + 1),
-                    piece_mark: format!("CR-BRK-{:.0}T", cr.capacity_metric_tons),
-                    assembly_mark: format!("CRN-{}", cr.id),
-                    category: PartCategory::CraneRunway,
-                    description: format!("Crane {} runway bracket", cr.id),
-                    material_id: "ASTM A572-50".into(),
-                    finish_code: finish_code.into(),
-                    location_tag: format!("Crane {}", cr.id),
-                    start_m: [x_col, y, cr.runway_height_m],
-                    end_m: [x_brk, y, cr.runway_height_m],
-                    depth_start_m: 0.35,
-                    depth_end_m: 0.25,
-                    width_m: 0.20,
-                    length_m: cr.bracket_eccentricity_m,
-                    mass_kg: 45.0,
-                    bbox: Aabb3::from_points(
-                        [x_col, y, cr.runway_height_m],
-                        [x_brk, y, cr.runway_height_m],
-                        0.12,
-                    ),
-                    holes: vec![],
-                    weld_note: None,
-                });
-            }
-            for (bay_idx, &bay_len) in b.bay_lengths_m.iter().enumerate() {
-                let y0 = frame_ys[bay_idx];
-                let y1 = frame_ys[bay_idx + 1];
-                parts.push(PartOccurrence {
-                    occurrence_id: format!("CRN-{tag}-BEAM-B{}", bay_idx + 1),
-                    piece_mark: format!("CR-BM-{bay_len:.2}"),
-                    assembly_mark: format!("CRN-{}", cr.id),
-                    category: PartCategory::CraneRunway,
-                    description: format!("Crane runway beam W-section (Bay {})", bay_idx + 1),
-                    material_id: "ASTM A992".into(),
-                    finish_code: finish_code.into(),
-                    location_tag: format!("Crane {}", cr.id),
-                    start_m: [x_brk, y0, cr.runway_height_m],
-                    end_m: [x_brk, y1, cr.runway_height_m],
-                    depth_start_m: 0.45,
-                    depth_end_m: 0.45,
-                    width_m: 0.20,
-                    length_m: bay_len,
-                    mass_kg: bay_len * 65.0,
-                    bbox: Aabb3::from_points(
-                        [x_brk, y0, cr.runway_height_m],
-                        [x_brk, y1, cr.runway_height_m],
-                        0.15,
-                    ),
-                    holes: vec![],
-                    weld_note: None,
-                });
-            }
-        }
-    }
-
-    // Portal frames / Wind bents (F-0104)
-    for pf in &b.portal_frames {
-        if pf.bay_index < b.bay_lengths_m.len() {
-            let y0 = frame_ys[pf.bay_index];
-            let y1 = frame_ys[pf.bay_index + 1];
-            let x = if pf.wall == WallSide::LeftSidewall {
-                0.0
-            } else {
-                b.width_m
-            };
-            let zh = pf.clear_height_m;
-            parts.push(PartOccurrence {
-                occurrence_id: format!("PORTAL-BM-B{}", pf.bay_index + 1),
-                piece_mark: format!("PF-BM-{:.2}", y1 - y0),
-                assembly_mark: format!("PORTAL-B{}", pf.bay_index + 1),
-                category: PartCategory::PortalBent,
-                description: "Portal bent transverse header beam".into(),
-                material_id: "ASTM A572-50".into(),
-                finish_code: finish_code.into(),
-                location_tag: format!("Portal Bay {}", pf.bay_index + 1),
-                start_m: [x, y0, zh],
-                end_m: [x, y1, zh],
-                depth_start_m: 0.30,
-                depth_end_m: 0.30,
-                width_m: 0.18,
-                length_m: y1 - y0,
-                mass_kg: (y1 - y0) * 40.0,
-                bbox: Aabb3::from_points([x, y0, zh], [x, y1, zh], 0.10),
-                holes: vec![],
-                weld_note: None,
-            });
         }
     }
 
@@ -1507,6 +1462,68 @@ pub fn run_clash_detection(model: &DetailModel, b: &BuildingSpec) -> Vec<ClashIs
             }
         }
     }
+    // Check 2: 3D AABB Geometric Collision Detection across primary columns and framed wall openings
+    for o in &b.openings {
+        let (x0, x1, y0, y1, z0, z1) = match o.wall {
+            WallSide::LeftSidewall => (
+                -0.20,
+                0.20,
+                o.offset_m,
+                o.offset_m + o.width_m,
+                o.sill_m,
+                o.sill_m + o.height_m,
+            ),
+            WallSide::RightSidewall => (
+                b.width_m - 0.20,
+                b.width_m + 0.20,
+                o.offset_m,
+                o.offset_m + o.width_m,
+                o.sill_m,
+                o.sill_m + o.height_m,
+            ),
+            WallSide::FrontEndwall => (
+                o.offset_m,
+                o.offset_m + o.width_m,
+                -0.20,
+                0.20,
+                o.sill_m,
+                o.sill_m + o.height_m,
+            ),
+            WallSide::BackEndwall => {
+                let y_back = b.total_length_m();
+                (
+                    o.offset_m,
+                    o.offset_m + o.width_m,
+                    y_back - 0.20,
+                    y_back + 0.20,
+                    o.sill_m,
+                    o.sill_m + o.height_m,
+                )
+            }
+        };
+        let opening_box = Aabb3 {
+            min: [x0, y0, z0],
+            max: [x1.max(x0 + 0.05), y1.max(y0 + 0.05), z1.max(z0 + 0.05)],
+        };
+        for p in model.parts.iter().filter(|p| {
+            p.category == PartCategory::PrimaryColumn || p.category == PartCategory::EndwallColumn
+        }) {
+            if p.bbox.intersects(&opening_box, 0.02) {
+                clashes.push(ClashIssue {
+                    clash_id: format!("CLASH-{:04}", clashes.len() + 1),
+                    group_key: "COLUMN-VS-OPENING".into(),
+                    severity: "Critical".into(),
+                    part_a: p.occurrence_id.clone(),
+                    part_b: format!("Opening {}", o.id),
+                    description: format!(
+                        "Column {} physical bounding box intersects framed opening {} in {:?}",
+                        p.occurrence_id, o.id, o.wall
+                    ),
+                });
+            }
+        }
+    }
+
     clashes
 }
 
@@ -1539,6 +1556,7 @@ mod tests {
             120_000.0,
             40_000.0,
             60_000.0,
+            45_000.0,
             DesignMethod::LRFD,
         );
         assert!(detail.clashes.iter().any(|c| c.part_b.contains("DOOR-1")));
@@ -1566,6 +1584,7 @@ mod tests {
             80_000.0,
             20_000.0,
             40_000.0,
+            25_000.0,
             DesignMethod::LRFD,
         );
         assert!(
@@ -1579,6 +1598,98 @@ mod tests {
                 .bomcheck
                 .iter()
                 .any(|l| l.category == "AnchorRod" && l.status.contains("EXCLUDED"))
+        );
+    }
+
+    #[test]
+    fn base_plate_eccentric_overturning_dg1_and_aci318() {
+        let db = CompanyDatabase::default();
+        // High overturning moment: e = 95 kNm / 120 kN = 0.79 m > plate_l/6 (~0.12 m)
+        let bp = design_base_plate(
+            "Base FL1-Col1",
+            0.55,
+            0.22,
+            120_000.0,
+            40_000.0,
+            60_000.0,
+            95_000.0,
+            AnchorSupplyScope::ByManufacturer,
+            &db,
+            DesignMethod::LRFD,
+        );
+        assert!(bp.plate_thickness_m >= 0.020);
+        assert_eq!(bp.max_moment_nm, 95_000.0);
+        assert!(bp.anchor_utilization > 0.0);
+        assert!(bp.plate_utilization > 0.0);
+    }
+
+    #[test]
+    fn by_others_with_empty_anchor_inventory_does_not_panic() {
+        let b = BuildingSpec::default();
+        let mut db = CompanyDatabase::default();
+        db.anchor_rods.clear();
+        let detail = build_detail_model(
+            &b,
+            &db.built_up_sections[2],
+            &db.built_up_sections[2],
+            &db,
+            "RED-OX",
+            AnchorSupplyScope::ByOthers,
+            100_000.0,
+            50_000.0,
+            80_000.0,
+            20_000.0,
+            40_000.0,
+            25_000.0,
+            DesignMethod::LRFD,
+        );
+        assert_eq!(detail.end_plates.len(), 2);
+        assert!(detail.end_plates[0].plate_height_m > detail.end_plates[1].plate_height_m);
+        let rl = detail
+            .parts
+            .iter()
+            .find(|p| p.occurrence_id == "FL2-RL")
+            .unwrap();
+        assert!(rl.depth_start_m > rl.depth_end_m);
+    }
+
+    #[test]
+    fn endwall_opening_detects_endwall_column_collision() {
+        let mut b = BuildingSpec {
+            endwall_type: EndwallType::PostAndBeam,
+            endwall_post_bays: 4, // column at x = width_m / 2 = 12.0 m
+            ..Default::default()
+        };
+        b.openings.push(WallOpening {
+            id: "EW-DOOR".into(),
+            wall: WallSide::FrontEndwall,
+            offset_m: 10.0,
+            sill_m: 0.0,
+            width_m: 4.0, // spans 10..14 m -> collides with column at 12 m
+            height_m: 4.0,
+            shop_framed: true,
+        });
+        let db = CompanyDatabase::default();
+        let detail = build_detail_model(
+            &b,
+            &db.built_up_sections[2],
+            &db.built_up_sections[2],
+            &db,
+            "RED-OX",
+            AnchorSupplyScope::ByManufacturer,
+            100_000.0,
+            50_000.0,
+            80_000.0,
+            20_000.0,
+            40_000.0,
+            25_000.0,
+            DesignMethod::LRFD,
+        );
+        assert!(
+            detail
+                .clashes
+                .iter()
+                .any(|c| c.group_key == "COLUMN-VS-OPENING" && c.part_b.contains("EW-DOOR"))
         );
     }
 }

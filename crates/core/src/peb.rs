@@ -4,8 +4,8 @@
 use crate::{PEB_ENGINE, Project, Rates, Result, storage::atomic_write};
 use openmbs_codes::{
     AiscDemand, AiscMemberResult, AiscSectionInput, ColdFormedCheckResult, GeneratedCombination,
-    GeneratedLoadCase, SiteHazardProfile, aisc360_check_section, aisi_s100_check_secondary,
-    generate_asce7_loads,
+    GeneratedLoadCase, SiteHazardProfile, aisc_cb_from_moments, aisc360_check_section,
+    aisi_s100_check_secondary, generate_asce7_loads,
 };
 use openmbs_detailing::{DetailModel, PartCategory, build_detail_model};
 use openmbs_drawings::{
@@ -19,6 +19,7 @@ use openmbs_inventory::{
 };
 use openmbs_solver::{
     FrameElement, Node, SectionStiffness, Solution, element_station_forces, solve_with_options,
+    solver_backend_info,
 };
 use openmbs_units::UnitSystem;
 use serde::{Deserialize, Serialize};
@@ -158,6 +159,8 @@ pub struct EngineeringProject {
     pub finish_code: String,
     pub anchor_scope: AnchorSupplyScope,
     pub second_order_pdelta: bool,
+    #[serde(default)]
+    pub direct_analysis: bool,
     pub drawing_control: DrawingControl,
     pub base_rates: Rates,
     pub engineer_approved_by: Option<String>,
@@ -198,6 +201,7 @@ impl Default for EngineeringProject {
             database: db,
             anchor_scope: AnchorSupplyScope::ByManufacturer,
             second_order_pdelta: true,
+            direct_analysis: true,
             drawing_control: DrawingControl {
                 unit_system: UnitSystem::ImperialUS,
                 ..DrawingControl::default()
@@ -230,6 +234,7 @@ impl Default for EngineeringProject {
                     building: BuildingSpec {
                         width_m: 18.0,
                         bay_lengths_m: vec![6.0; 4],
+                        braced_bays: vec![0, 3],
                         left_eave_m: 5.0,
                         right_eave_m: 5.0,
                         ridge_x_m: 9.0,
@@ -416,6 +421,8 @@ pub struct BomSummaryLine {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EngineeringRun {
+    #[serde(default)]
+    output_sha256: String,
     pub engine: String,
     pub revision: String,
     pub load_cases: Vec<GeneratedLoadCase>,
@@ -445,6 +452,25 @@ pub fn fingerprint_peb(p: &EngineeringProject) -> Result<String> {
 }
 
 impl EngineeringRun {
+    fn output_digest(&self) -> Result<String> {
+        let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        value
+            .as_object_mut()
+            .ok_or("Invalid run payload")?
+            .remove("output_sha256");
+        Ok(format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&value).map_err(|e| e.to_string())?)
+        ))
+    }
+
+    /// Detect accidental edits to cached output. This is not an authenticated signature.
+    pub fn validate_integrity(&self) -> Result<()> {
+        if self.output_sha256.is_empty() || self.output_sha256 != self.output_digest()? {
+            return Err("Engineering output integrity mismatch; regenerate analysis".into());
+        }
+        Ok(())
+    }
     pub fn is_current(&self, p: &EngineeringProject) -> bool {
         self.engine == PEB_ENGINE && fingerprint_peb(p).is_ok_and(|h| h == self.revision)
     }
@@ -478,6 +504,7 @@ fn make_frame_elements(
     tributary_m: f64,
     include_self_weight: bool,
     gravity_factor: f64,
+    stiffness_scale: f64,
 ) -> (Vec<Node>, Vec<FrameElement>) {
     let mat_col = db
         .materials
@@ -500,10 +527,30 @@ fn make_frame_elements(
     // Right Column runs top->bottom in pts[3..=4], so depth tapers from eave(pts[3]) -> base(pts[4]).
     for member in 0..4 {
         let (sec, e_pa, density, flip_taper) = match member {
-            0 => (col_sec, mat_col.e_pa, mat_col.density_kg_m3, false), // base -> eave
-            1 => (raf_sec, mat_raf.e_pa, mat_raf.density_kg_m3, true), // eave(deep) -> ridge(shallow)
-            2 => (raf_sec, mat_raf.e_pa, mat_raf.density_kg_m3, false), // ridge(shallow) -> eave(deep)
-            _ => (col_sec, mat_col.e_pa, mat_col.density_kg_m3, true), // eave(deep) -> base(shallow)
+            0 => (
+                col_sec,
+                mat_col.e_pa * stiffness_scale,
+                mat_col.density_kg_m3,
+                false,
+            ), // base -> eave
+            1 => (
+                raf_sec,
+                mat_raf.e_pa * stiffness_scale,
+                mat_raf.density_kg_m3,
+                true,
+            ), // eave(deep) -> ridge(shallow)
+            2 => (
+                raf_sec,
+                mat_raf.e_pa * stiffness_scale,
+                mat_raf.density_kg_m3,
+                false,
+            ), // ridge(shallow) -> eave(deep)
+            _ => (
+                col_sec,
+                mat_col.e_pa * stiffness_scale,
+                mat_col.density_kg_m3,
+                true,
+            ), // eave(deep) -> base(shallow)
         };
         let (d_start, d_end) = if flip_taper {
             (sec.depth_end_m, sec.depth_start_m)
@@ -579,7 +626,62 @@ fn make_frame_elements(
     (nodes, elements)
 }
 
+/// Evaluates bending moment M(s) along one of the 4 macro members (each split into 8 sub-elements)
+/// and computes AISC 360-16 Eq. F1-1 `Cb` over the flange-brace unbraced segment containing `s_station`.
+fn discrete_segment_cb(
+    nodes: &[Node],
+    elements: &[FrameElement],
+    end_forces: &[[f64; 6]],
+    member: usize,
+    member_len: f64,
+    fb_spacing: f64,
+    s_station: f64,
+) -> f64 {
+    if member_len <= 1e-6 {
+        return 1.0;
+    }
+    let fb = fb_spacing.max(0.20).min(member_len);
+    let seg_idx = (s_station / fb).floor().max(0.0);
+    let s0 = (seg_idx * fb).min(member_len);
+    let s1 = ((seg_idx + 1.0) * fb).min(member_len);
+    let (seg_start, seg_end) = if s1 - s0 < 0.05 && s0 > 0.05 {
+        ((s0 - fb).max(0.0), member_len)
+    } else {
+        (s0, s1)
+    };
+    if seg_end - seg_start <= 1e-6 {
+        return 1.0;
+    }
+
+    let sub_len = member_len / 8.0;
+    let moment_at = |s: f64| -> f64 {
+        let s_clamped = s.clamp(0.0, member_len);
+        let sub = ((s_clamped / sub_len).floor() as usize).min(7);
+        let elem_idx = member * 8 + sub;
+        let elem = &elements[elem_idx];
+        let dx = nodes[elem.b].x - nodes[elem.a].x;
+        let dy = nodes[elem.b].y - nodes[elem.a].y;
+        let l = dx.hypot(dy).max(1e-9);
+        let qy = -(dy / l) * elem.qx + (dx / l) * elem.qy;
+        let x_local = (s_clamped - sub as f64 * sub_len).clamp(0.0, l);
+        let ef = &end_forces[elem_idx];
+        -ef[2] + ef[1] * x_local + 0.5 * qy * x_local * x_local
+    };
+
+    let span = seg_end - seg_start;
+    let ma = moment_at(seg_start + 0.25 * span);
+    let mb = moment_at(seg_start + 0.50 * span);
+    let mc = moment_at(seg_start + 0.75 * span);
+    let mut m_max = 0.0_f64;
+    for k in 0..=8 {
+        let s = seg_start + (k as f64 / 8.0) * span;
+        m_max = m_max.max(moment_at(s).abs());
+    }
+    aisc_cb_from_moments(m_max, ma, mb, mc)
+}
+
 pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
+    p.validate_document()?;
     if p.schema_version != 2 {
         return Err("Unsupported EngineeringProject schema version (expected 2)".into());
     }
@@ -607,25 +709,12 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
     let case_map: HashMap<&str, &GeneratedLoadCase> =
         load_cases.iter().map(|c| (c.id.as_str(), c)).collect();
 
-    // Determine governing interior & end rigid-frame tributary widths
-    let mut trib_targets: Vec<(String, f64)> = Vec::new();
+    // Preserve location-specific results, including unequal end tributaries.
+    // A governing-width envelope cannot stand in for every frame's reactions.
     let n_frames = p.building.bay_lengths_m.len() + 1;
-    let max_interior_idx = (1..n_frames.saturating_sub(1)).max_by(|&a, &b| {
-        p.building
-            .tributary_width_m(a)
-            .total_cmp(&p.building.tributary_width_m(b))
-    });
-    if let Some(idx) = max_interior_idx {
-        trib_targets.push((
-            format!("Interior Frame #{}", idx + 1),
-            p.building.tributary_width_m(idx),
-        ));
-    }
-    let end_trib = p
-        .building
-        .tributary_width_m(0)
-        .max(p.building.tributary_width_m(n_frames - 1));
-    trib_targets.push(("End Rigid Frame".into(), end_trib));
+    let trib_targets: Vec<(String, f64)> = (0..n_frames)
+        .map(|idx| (format!("FL-{}", idx + 1), p.building.tributary_width_m(idx)))
+        .collect();
 
     let col_mat = p
         .database
@@ -650,6 +739,7 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
     let mut max_base_comp_n: f64 = 0.0;
     let mut max_base_uplift_n: f64 = 0.0;
     let mut max_shear_n: f64 = 0.0;
+    let mut max_base_moment_nm: f64 = 0.0;
 
     for (frame_label, trib) in &trib_targets {
         for combo in &combinations {
@@ -658,6 +748,7 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
             let mut l_wall = 0.0;
             let mut r_wall = 0.0;
             let mut dead_factor = 0.0;
+            let mut seis_g = 0.0;
 
             for (cid, factor) in &combo.factors {
                 if let Some(lc) = case_map.get(cid.as_str()) {
@@ -665,11 +756,18 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
                     r_roof += lc.right_roof_down_kpa * factor;
                     l_wall += lc.left_wall_right_kpa * factor;
                     r_wall += lc.right_wall_right_kpa * factor;
+                    seis_g += lc.seismic_horizontal_g * factor;
                     if lc.family == "D" {
                         dead_factor += factor;
                     }
                 }
             }
+
+            let stiffness_scale = if p.direct_analysis && !combo.is_serviceability {
+                0.80
+            } else {
+                1.0
+            };
 
             let (nodes, elements) = make_frame_elements(
                 &p.building,
@@ -683,12 +781,110 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
                 *trib,
                 p.hazard.auto_frame_self_weight,
                 dead_factor,
+                stiffness_scale,
             );
+            let mut nodal_loads = vec![[0.0; 3]; nodes.len()];
+            if !p.building.cranes.is_empty() && dead_factor > 0.0 {
+                for cr in &p.building.cranes {
+                    let (p_vert_kn, p_lat_kn, m_knm) =
+                        openmbs_codes::crane_wheel_and_bracket_loads(cr, 0.25);
+                    let f_cr = dead_factor * 1000.0;
+                    let left_idx = ((cr.runway_height_m / p.building.left_eave_m * 8.0).round()
+                        as usize)
+                        .clamp(1, 7);
+                    nodal_loads[left_idx][0] += p_lat_kn * f_cr;
+                    nodal_loads[left_idx][1] -= p_vert_kn * f_cr;
+                    nodal_loads[left_idx][2] += m_knm * f_cr;
+
+                    let right_idx = 24
+                        + (((p.building.right_eave_m - cr.runway_height_m)
+                            / p.building.right_eave_m
+                            * 8.0)
+                            .round() as usize)
+                            .clamp(1, 7);
+                    nodal_loads[right_idx][0] += p_lat_kn * f_cr;
+                    nodal_loads[right_idx][1] -= p_vert_kn * f_cr;
+                    nodal_loads[right_idx][2] -= m_knm * f_cr;
+                }
+            }
+
+            // Active ASCE 7-22 seismic horizontal inertial forces (from roof/frame dead weight)
+            if seis_g.abs() > 1e-9 {
+                let d_case = case_map["D"];
+                let left_span = p.building.ridge_x_m;
+                let right_span = p.building.width_m - p.building.ridge_x_m;
+                let w_col_l = if p.hazard.auto_frame_self_weight {
+                    p.building.left_eave_m * col_sec.mass_per_m(col_mat.density_kg_m3) * 9.80665
+                } else {
+                    0.0
+                };
+                let w_col_r = if p.hazard.auto_frame_self_weight {
+                    p.building.right_eave_m * col_sec.mass_per_m(col_mat.density_kg_m3) * 9.80665
+                } else {
+                    0.0
+                };
+                let w_raf_l = d_case.left_roof_down_kpa * 1000.0 * (*trib) * left_span
+                    + if p.hazard.auto_frame_self_weight {
+                        p.building.left_rafter_length_m()
+                            * raf_sec.mass_per_m(raf_mat.density_kg_m3)
+                            * 9.80665
+                    } else {
+                        0.0
+                    };
+                let w_raf_r = d_case.right_roof_down_kpa * 1000.0 * (*trib) * right_span
+                    + if p.hazard.auto_frame_self_weight {
+                        p.building.right_rafter_length_m()
+                            * raf_sec.mass_per_m(raf_mat.density_kg_m3)
+                            * 9.80665
+                    } else {
+                        0.0
+                    };
+                nodal_loads[8][0] += seis_g * (0.5 * w_raf_l + 0.5 * w_col_l);
+                nodal_loads[16][0] += seis_g * 0.5 * (w_raf_l + w_raf_r);
+                nodal_loads[24][0] += seis_g * (0.5 * w_raf_r + 0.5 * w_col_r);
+            }
+
+            // AISC 360-16 Ch. C2.2 Direct Analysis notional lateral loads (Ni = 0.002 * Yi)
+            if p.direct_analysis && !combo.is_serviceability {
+                let left_span = p.building.ridge_x_m;
+                let right_span = p.building.width_m - p.building.ridge_x_m;
+                let self_l = if p.hazard.auto_frame_self_weight {
+                    dead_factor
+                        * (p.building.left_eave_m * col_sec.mass_per_m(col_mat.density_kg_m3)
+                            + p.building.left_rafter_length_m()
+                                * raf_sec.mass_per_m(raf_mat.density_kg_m3))
+                        * 9.80665
+                } else {
+                    0.0
+                };
+                let self_r = if p.hazard.auto_frame_self_weight {
+                    dead_factor
+                        * (p.building.right_eave_m * col_sec.mass_per_m(col_mat.density_kg_m3)
+                            + p.building.right_rafter_length_m()
+                                * raf_sec.mass_per_m(raf_mat.density_kg_m3))
+                        * 9.80665
+                } else {
+                    0.0
+                };
+                let y_left_n = (l_roof.max(0.0) * 1000.0 * (*trib) * left_span + self_l).max(0.0);
+                let y_right_n = (r_roof.max(0.0) * 1000.0 * (*trib) * right_span + self_r).max(0.0);
+                let lat_dir =
+                    if l_wall * p.building.left_eave_m + r_wall * p.building.right_eave_m + seis_g
+                        < -1e-6
+                    {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                nodal_loads[8][0] += lat_dir * 0.002 * y_left_n;
+                nodal_loads[24][0] += lat_dir * 0.002 * y_right_n;
+            }
+
             let sol = solve_with_options(
                 &nodes,
                 &elements,
-                &vec![[0.0; 3]; nodes.len()],
-                p.second_order_pdelta && !combo.is_serviceability,
+                &nodal_loads,
+                (p.second_order_pdelta || p.direct_analysis) && !combo.is_serviceability,
             )?;
 
             let mut checks = Vec::with_capacity(4);
@@ -754,6 +950,16 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
                     for st in stations {
                         let global_xi = (sub as f64 + st.xi) / 8.0;
                         let depth_here = d0 * (1.0 - global_xi) + d1 * global_xi;
+                        let taper_gamma = (d1 - d0).abs() / d0.min(d1).max(0.01);
+                        let cb = discrete_segment_cb(
+                            &nodes,
+                            &elements,
+                            &sol.end_forces,
+                            member,
+                            member_len,
+                            p.building.flange_brace_spacing_m,
+                            global_xi * member_len,
+                        );
                         let aisc = aisc360_check_section(
                             &AiscSectionInput {
                                 depth_m: depth_here,
@@ -765,8 +971,9 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
                                 unbraced_lb_m: p.building.flange_brace_spacing_m.min(member_len),
                                 kx_lx_m: member_len,
                                 ky_ly_m: p.building.flange_brace_spacing_m.min(member_len),
-                                cb: 1.0,
+                                cb,
                                 stiffener_spacing_m: None,
+                                taper_gamma,
                             },
                             &AiscDemand {
                                 axial_compression_n: -st.axial_n, // tension + in solver, compression + in AISC
@@ -814,6 +1021,7 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
                         max_base_uplift_n = max_base_uplift_n.max(-r_vec[1]);
                     }
                     max_shear_n = max_shear_n.max(r_vec[0].abs());
+                    max_base_moment_nm = max_base_moment_nm.max(r_vec[2].abs());
                 }
             }
 
@@ -833,16 +1041,35 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
 
     // Cold-formed purlin check on governing bay span (LRFD 1.2D+1.6S or 1.2D+1.6Lr, serviceability D+Lr)
     let max_bay = p.building.bay_lengths_m.iter().copied().fold(0.0, f64::max);
-    let d_kpa = case_map["D"].left_roof_down_kpa;
-    let lr_kpa = case_map["Lr"].left_roof_down_kpa;
-    let s_kpa = case_map["S"].left_roof_down_kpa;
+    let d_kpa = case_map["D"]
+        .left_roof_down_kpa
+        .max(case_map["D"].right_roof_down_kpa);
+    let lr_kpa = case_map["Lr"]
+        .left_roof_down_kpa
+        .max(case_map["Lr"].right_roof_down_kpa);
+    let s_kpa = case_map["S"]
+        .left_roof_down_kpa
+        .max(case_map["S"].right_roof_down_kpa);
     let strength_roof_kpa = (1.2 * d_kpa + 1.6 * lr_kpa.max(s_kpa)).max(d_kpa + lr_kpa);
     let service_roof_kpa = d_kpa + lr_kpa;
+    // Net wind uplift suction load check per ASCE 7-22 (0.9D + 1.0W uplift across both wind directions)
+    let w_uplift_kpa = ["W+X(+GCpi)", "W-X(+GCpi)", "W+X(-GCpi)", "W-X(-GCpi)"]
+        .iter()
+        .filter_map(|id| case_map.get(*id))
+        .map(|w| (-w.left_roof_down_kpa).max(-w.right_roof_down_kpa).max(0.0))
+        .fold(0.0_f64, f64::max);
+    let d_min_kpa = case_map["D"]
+        .left_roof_down_kpa
+        .min(case_map["D"].right_roof_down_kpa);
+    let uplift_roof_kpa = (1.0 * w_uplift_kpa - 0.9 * d_min_kpa).max(0.0);
+    let line_load_uplift_npm = uplift_roof_kpa * 1000.0 * p.building.purlin_spacing_m;
+
     let purlin_check = aisi_s100_check_secondary(
         purlin_prof,
         max_bay,
         strength_roof_kpa * 1000.0 * p.building.purlin_spacing_m,
         service_roof_kpa * 1000.0 * p.building.purlin_spacing_m,
+        line_load_uplift_npm,
         p.hazard.design_method,
         180.0,
     );
@@ -860,6 +1087,7 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
         max_base_comp_n,
         max_base_uplift_n,
         max_shear_n,
+        max_base_moment_nm,
         p.hazard.design_method,
     );
 
@@ -984,7 +1212,10 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
             "Envelope Roof & Wall Cladding",
             env_area,
             "m2",
-            p.base_rates.panel_minor_per_m2 + panel_adder,
+            p.base_rates
+                .panel_minor_per_m2
+                .checked_add(panel_adder)
+                .ok_or("Panel rate overflow")?,
             format!("finish:{}", p.finish_code),
         )?,
     ];
@@ -1040,7 +1271,8 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
 
     let release_gates_passed = qa_findings.is_empty();
 
-    Ok(EngineeringRun {
+    let mut run = EngineeringRun {
+        output_sha256: String::new(),
         engine: PEB_ENGINE.into(),
         revision: fingerprint_peb(p)?,
         load_cases,
@@ -1059,7 +1291,9 @@ pub fn process_peb(p: &EngineeringProject) -> Result<EngineeringRun> {
         max_connection_ratio: max_conn_ratio,
         qa_findings,
         release_gates_passed,
-    })
+    };
+    run.output_sha256 = run.output_digest()?;
+    Ok(run)
 }
 
 /// Searches built-up frame section pairs in the company database to select the lightest
@@ -1091,8 +1325,13 @@ pub fn format_verify_report(p: &EngineeringProject, r: &EngineeringRun) -> Strin
     let _ = writeln!(s, "Project: {} | Revision: {}", p.name, r.revision);
     let _ = writeln!(
         s,
-        "Method: {:?} | P-Delta: {} | Max AISC Unity: {:.3} | Max Drift Ratio: {:.3}",
-        p.hazard.design_method, p.second_order_pdelta, r.max_aisc_ratio, r.max_drift_ratio
+        "Method: {:?} | P-Delta: {} | Direct Analysis: {} | Backend: {} | Max AISC Unity: {:.3} | Max Drift Ratio: {:.3}",
+        p.hazard.design_method,
+        p.second_order_pdelta,
+        p.direct_analysis,
+        solver_backend_info(),
+        r.max_aisc_ratio,
+        r.max_drift_ratio
     );
     let _ = writeln!(s, "{}", "=".repeat(88));
     for f in &r.frames {
@@ -1142,8 +1381,37 @@ pub fn format_verify_report(p: &EngineeringProject, r: &EngineeringRun) -> Strin
     s
 }
 
-/// Exports the full MBS-grade engineering, fabrication, drawing, QA, costing, and IFC4 bundle.
+/// Support reactions on the frame in global axes; foundation actions have opposite signs.
+pub fn frame_reactions_csv(r: &EngineeringRun) -> String {
+    let mut csv =
+        "frame,combination,serviceability,support,tributary_m,rx_n,ry_n,mz_nm\n".to_string();
+    for frame in &r.frames {
+        for (support, reaction) in [
+            ("left", frame.solution.reaction.first()),
+            ("right", frame.solution.reaction.last()),
+        ] {
+            if let Some(reaction) = reaction {
+                let _ = writeln!(
+                    csv,
+                    "\"{}\",\"{}\",{},{},{:.6},{:.6},{:.6},{:.6}",
+                    frame.frame_label.replace('"', "\"\""),
+                    frame.combination.replace('"', "\"\""),
+                    frame.is_serviceability,
+                    support,
+                    frame.tributary_m,
+                    reaction[0],
+                    reaction[1],
+                    reaction[2]
+                );
+            }
+        }
+    }
+    csv
+}
+
+/// Exports engineering, fabrication, drawing, QA, costing, and IFC4 results.
 pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path) -> Result<()> {
+    r.validate_integrity()?;
     if !r.is_current(p) {
         return Err("Engineering run is stale for the current inputs".into());
     }
@@ -1163,14 +1431,14 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
     for line in &r.bom {
         let _ = writeln!(
             bom_csv,
-            "{},{},{},{},{:.4},{:.3},\"{}\"",
-            line.mark,
-            line.category,
-            line.finish_code,
+            "{},{},{},{},{:.4},{:.3},{}",
+            crate::export::csv_text(&line.mark),
+            crate::export::csv_text(&line.category),
+            crate::export::csv_text(&line.finish_code),
             line.count,
             line.length_each_m,
             line.total_mass_kg,
-            line.description.replace('"', "\"\"")
+            crate::export::csv_text(&line.description)
         );
     }
 
@@ -1179,14 +1447,14 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
     for c in &r.costs {
         let _ = writeln!(
             costs_csv,
-            "\"{}\",{:.3},{},{},{},{},\"{}\"",
-            c.description,
+            "{},{:.3},{},{},{},{},{}",
+            crate::export::csv_text(&c.description),
             c.quantity,
-            c.unit,
+            crate::export::csv_text(&c.unit),
             c.rate_minor,
             c.total_minor,
-            p.base_rates.currency,
-            c.rule_trace
+            crate::export::csv_text(&p.base_rates.currency),
+            crate::export::csv_text(&c.rule_trace)
         );
     }
 
@@ -1196,14 +1464,14 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
         let _ = writeln!(
             bomcheck_csv,
             "{},{},{},{},{},{:.3},{:.3},{}",
-            bc.category,
-            bc.mark,
-            bc.location_tag,
-            bc.inventory_id,
+            crate::export::csv_text(&bc.category),
+            crate::export::csv_text(&bc.mark),
+            crate::export::csv_text(&bc.location_tag),
+            crate::export::csv_text(&bc.inventory_id),
             bc.count,
             bc.total_length_m,
             bc.total_mass_kg,
-            bc.status
+            crate::export::csv_text(&bc.status)
         );
     }
 
@@ -1211,13 +1479,13 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
     for cl in &r.detail.clashes {
         let _ = writeln!(
             clash_csv,
-            "{},{},{},{},{},\"{}\"",
-            cl.clash_id,
-            cl.group_key,
-            cl.severity,
-            cl.part_a,
-            cl.part_b,
-            cl.description.replace('"', "\"\"")
+            "{},{},{},{},{},{}",
+            crate::export::csv_text(&cl.clash_id),
+            crate::export::csv_text(&cl.group_key),
+            crate::export::csv_text(&cl.severity),
+            crate::export::csv_text(&cl.part_a),
+            crate::export::csv_text(&cl.part_b),
+            crate::export::csv_text(&cl.description)
         );
     }
 
@@ -1269,6 +1537,22 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
     );
     let ifc = export_ifc4(&p.name, &r.detail);
     let verify_txt = format_verify_report(p, r);
+    let (reviewer_label, license_label, cert_prefix) =
+        match (&p.engineer_approved_by, r.release_gates_passed) {
+            (Some(name), true) if !name.trim().is_empty() => {
+                (name.as_str(), "RECORDED IN PROJECT", "")
+            }
+            (Some(name), false) if !name.trim().is_empty() => (
+                name.as_str(),
+                "NOT RELEASED (OPEN QA GATES)",
+                "UNSIGNED DRAFT - RELEASE GATES OPEN\n\n",
+            ),
+            _ => (
+                "UNSIGNED DRAFT - reviewer not assigned",
+                "NOT PROVIDED",
+                "UNSIGNED DRAFT - NOT A PROFESSIONAL CERTIFICATION\n\n",
+            ),
+        };
     let cert_letter = openmbs_codes::generate_pe_certification_letter(
         &p.name,
         &r.revision,
@@ -1276,8 +1560,8 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
         &p.hazard,
         r.max_aisc_ratio,
         r.max_drift_ratio,
-        "Structural Engineer of Record",
-        "PE-54912-US",
+        reviewer_label,
+        license_label,
     );
 
     let mut files: Vec<(String, Vec<u8>)> = vec![
@@ -1290,11 +1574,19 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
             serde_json::to_vec_pretty(r).map_err(|e| e.to_string())?,
         ),
         ("bom.csv".into(), bom_csv.into_bytes()),
+        (
+            "frame_reactions.csv".into(),
+            frame_reactions_csv(r).into_bytes(),
+        ),
         ("costs.csv".into(), costs_csv.into_bytes()),
         ("bomcheck.csv".into(), bomcheck_csv.into_bytes()),
         ("clashes.csv".into(), clash_csv.into_bytes()),
         ("verify_report.txt".into(), verify_txt.into_bytes()),
-        ("certification_letter.txt".into(), cert_letter.into_bytes()),
+        (
+            "certification_letter.txt".into(),
+            format!("{cert_prefix}{cert_letter}").into_bytes(),
+        ),
+        ("fabrication_notes.txt".into(), b"NC1 export withheld: the current part model lacks verified web/flange thickness and profile metadata. CAD outputs require fabrication review.\n".to_vec()),
         ("sheet_E1_anchor_plan.svg".into(), e1_svg.into_bytes()),
         ("sheet_E1_anchor_plan.dxf".into(), e1_dxf.into_bytes()),
         ("sheet_ER1_erection_plan.svg".into(), er1_svg.into_bytes()),
@@ -1336,6 +1628,51 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cached_run_integrity_roundtrip_and_mutation_detection() {
+        let p = EngineeringProject::default();
+        let run = process_peb(&p).unwrap();
+        let bytes = serde_json::to_vec(&run).unwrap();
+        let mut decoded: EngineeringRun = serde_json::from_slice(&bytes).unwrap();
+        decoded.validate_integrity().unwrap();
+        decoded.total_minor += 1;
+        assert!(decoded.validate_integrity().is_err());
+        let dir = tempfile::tempdir().unwrap();
+        assert!(export_peb_bundle(&p, &decoded, &dir.path().join("altered")).is_err());
+    }
+    #[test]
+    fn csv_text_preserves_embedded_quotes_commas_and_newlines() {
+        assert_eq!(crate::export::csv_text("A,\"B\"\nC"), "\"A,\"\"B\"\"\nC\"");
+    }
+
+    #[test]
+    fn unequal_bays_produce_results_for_every_frame_and_combination() {
+        let mut project = EngineeringProject::default();
+        project.building.bay_lengths_m = vec![4.0, 6.0, 8.0];
+        project.building.braced_bays = vec![0, 2];
+        let run = process_peb(&project).unwrap();
+        let (_, combinations) = generate_asce7_loads(&project.building, &project.hazard);
+        assert_eq!(run.frames.len(), 4 * combinations.len());
+        let reactions = frame_reactions_csv(&run);
+        assert_eq!(reactions.lines().count(), 1 + 2 * run.frames.len());
+        assert!(reactions.contains("\"FL-4\""));
+        for combo in combinations {
+            let frames: Vec<_> = run
+                .frames
+                .iter()
+                .filter(|frame| frame.combination == combo.id)
+                .collect();
+            assert_eq!(frames.len(), 4);
+            for (idx, expected) in [2.0, 5.0, 7.0, 4.0].iter().enumerate() {
+                assert_eq!(frames[idx].frame_label, format!("FL-{}", idx + 1));
+                assert_eq!(frames[idx].tributary_m, *expected);
+            }
+            assert_eq!(
+                frames.iter().map(|frame| frame.tributary_m).sum::<f64>(),
+                18.0
+            );
+        }
+    }
 
     #[test]
     fn default_peb_pipeline_runs_and_optimizes_cleanly() {
@@ -1366,6 +1703,65 @@ mod tests {
         assert!(out.join("verify_report.txt").exists());
         assert!(out.join("shop_RF1.svg").exists());
         assert!(out.join("shop_RF1.dxf").exists());
+        assert!(!out.join("shop_RF1.nc1").exists());
+        assert!(out.join("fabrication_notes.txt").exists());
+        let letter = std::fs::read_to_string(out.join("certification_letter.txt")).unwrap();
+        assert!(letter.starts_with("UNSIGNED DRAFT"));
+        assert!(!letter.contains("PE-54912-US"));
         assert!(out.join("bomcheck.csv").exists());
+    }
+
+    #[test]
+    fn seismic_loads_and_direct_analysis_affect_frame_response() {
+        let mut p_low = EngineeringProject::default();
+        p_low.hazard.seismic_sds = 0.05;
+        let r_low = process_peb(&p_low).unwrap();
+
+        let mut p_high = p_low.clone();
+        p_high.hazard.seismic_sds = 0.80;
+        let r_high = process_peb(&p_high).unwrap();
+
+        let f_low = r_low
+            .frames
+            .iter()
+            .find(|f| f.combination.starts_with("LC5:") && f.frame_label == "FL-2")
+            .unwrap();
+        let f_high = r_high
+            .frames
+            .iter()
+            .find(|f| f.combination.starts_with("LC5:") && f.frame_label == "FL-2")
+            .unwrap();
+        let base_shear = |f: &FrameAnalysisResult| -> f64 {
+            -(f.solution.reaction[0][0] + f.solution.reaction.last().unwrap()[0])
+        };
+        assert!(
+            base_shear(f_high) > base_shear(f_low) + 1000.0,
+            "Total seismic base shear must increase with Sds: low={}, high={}",
+            base_shear(f_low),
+            base_shear(f_high)
+        );
+
+        let mut p_no_da = p_low.clone();
+        p_no_da.direct_analysis = false;
+        let r_no_da = process_peb(&p_no_da).unwrap();
+        let g_da = r_low
+            .frames
+            .iter()
+            .find(|f| f.combination.starts_with("LC1:") && f.frame_label == "FL-2")
+            .unwrap();
+        let g_no_da = r_no_da
+            .frames
+            .iter()
+            .find(|f| f.combination.starts_with("LC1:") && f.frame_label == "FL-2")
+            .unwrap();
+        assert!(
+            base_shear(g_no_da).abs() < 1e-6,
+            "Symmetric gravity without Direct Analysis must have zero net base shear"
+        );
+        assert!(
+            base_shear(g_da) > 100.0,
+            "Direct Analysis notional loads must introduce net lateral base shear under gravity: got {}",
+            base_shear(g_da)
+        );
     }
 }

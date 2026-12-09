@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 780"><rect width="1200" height="780" fill="#ffffff"/><rect x="20" y="20" width="1160" height="740" fill="none" stroke="#0f172a" stroke-width="2"/><g font-family="Consolas, monospace" fill="#0f172a">
+<text x="40" y="52" font-size="22" font-weight="bold">OPEN MBS — SHOP ASSEMBLY DRAWING: MARK RF1 (QTY 10)</text><text x="40" y="74" font-size="12" fill="#475569">Project: OpenMBS Demonstration PEB Warehouse | Logo: OPENMBS_STD | PRELIMINARY FABRICATION REFERENCE ONLY</text>
+<polygon points="90,145 1090,145 1090,315 90,315" fill="#e2e8f0" stroke="#0f172a" stroke-width="2.5"/>
+<rect x="82" y="133" width="8" height="194.00000000000003" fill="#334155"/><rect x="1090" y="133" width="8" height="194.00000000000003" fill="#334155"/>
+<circle cx="94.97518595104995" cy="215.83333333333331" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<circle cx="1085.02481404895" cy="215.83333333333331" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<circle cx="214.37964877624864" cy="218.66666666666666" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<circle cx="338.7592975524973" cy="218.66666666666666" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<circle cx="463.13894632874593" cy="218.66666666666666" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<circle cx="587.5185951049946" cy="218.66666666666666" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<circle cx="711.8982438812433" cy="218.66666666666666" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<circle cx="836.2778926574919" cy="218.66666666666666" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<circle cx="960.6575414337406" cy="218.66666666666666" r="4.5" fill="white" stroke="#dc2626" stroke-width="1.5"/>
+<text x="590" y="360" text-anchor="middle" font-size="13">Length = 39'-6.80" | Mass/ea = 936.1 kg | Total = 9361.0 kg</text><text x="45" y="230" font-size="11">d1 = 600 mm</text><text x="1105" y="230" font-size="11">d2 = 600 mm</text>
+<text x="90" y="120" font-size="12" fill="#0369a1">WELD SPEC: 8mm continuous web-to-flange + 8mm end-plate weld</text>
+<rect x="40" y="420" width="1120" height="290" fill="#f8fafc" stroke="#cbd5e1"/><text x="55" y="448" font-size="14" font-weight="bold">MATERIAL LIST &amp; PIECE TRACEABILITY</text><text x="55" y="476" font-size="12">Mark: RF1 | Description: BU-600x220x8x12 (Standard built-up plate I)</text><text x="55" y="500" font-size="12">Material: ASTM A572-50 | Finish: RED-OX | Qty in Project: 10</text><text x="55" y="524" font-size="12">Single Piece Mass: 936.10 kg | Group Total Mass: 9360.95 kg</text>
+<text x="55" y="556" font-size="11">Hole 1: x=0'-2.36" from left end, y_off=50 mm, dia=22.0 mm (Knee moment splice hole)</text>
+<text x="55" y="578" font-size="11">Hole 2: x=39'-4.44" from left end, y_off=50 mm, dia=22.0 mm (Ridge moment splice hole)</text>
+<text x="55" y="600" font-size="11">Hole 3: x=4'-11.06" from left end, y_off=40 mm, dia=14.0 mm (Purlin connection clip hole)</text>
+<text x="55" y="622" font-size="11">Hole 4: x=9'-10.11" from left end, y_off=40 mm, dia=14.0 mm (Purlin connection clip hole)</text>
+<text x="55" y="644" font-size="11">Hole 5: x=14'-9.17" from left end, y_off=40 mm, dia=14.0 mm (Purlin connection clip hole)</text>
+<text x="55" y="666" font-size="11">Hole 6: x=19'-8.22" from left end, y_off=40 mm, dia=14.0 mm (Purlin connection clip hole)</text>
+</g></svg>

@@ -1,211 +1,136 @@
-# 🏗️ OpenMBS
+# OpenMBS
 
-<div align="center">
+**Open-source Pre-Engineered Metal Building (PEB) design, structural analysis, connection checking, and shop-drawing workbench — powered by Rust, C++20, and x86-64 SSE2 assembly.**
 
-### **The Free, Open-Source 1:1 Alternative to Metal Building Software (MBS)**
+[![Workspace Build](https://img.shields.io/badge/build-Rust%202024%20%2B%20C%2B%2B20%20%2B%20x64%20ASM-orange)](#architecture--native-solver)
+[![Tests](https://img.shields.io/badge/tests-73%20passing-brightgreen)](#verification)
+[![Desktop](https://img.shields.io/badge/desktop-egui%203D%20%2B%202D%20CAD-blue)](#interactive-desktop-workbench)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+[![Releases](https://img.shields.io/github/v/release/kushal-at/OpenMBS?label=download)](https://github.com/kushal-at/OpenMBS/releases)
 
-[![GitHub Release](https://img.shields.io/github/v/release/kushal-at/OpenMBS?color=0284c7&style=for-the-badge&logo=github)](https://github.com/kushal-at/OpenMBS/releases)
-[![Windows x64](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078d4?style=for-the-badge&logo=windows)](https://github.com/kushal-at/OpenMBS/releases)
-[![Pure Rust](https://img.shields.io/badge/Pure-Rust-dea584?style=for-the-badge&logo=rust)](https://www.rust-lang.org)
-[![License](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-green?style=for-the-badge)](LICENSE)
-[![CI Build](https://img.shields.io/github/actions/workflow/status/kushal-at/OpenMBS/ci.yml?branch=main&style=for-the-badge&logo=githubactions)](https://github.com/kushal-at/OpenMBS/actions)
+![OpenMBS maximized desktop walkthrough: 3D PEB orbit, live F5 structural solve, AISC 360-16 Direct Analysis results, connection checks, and 2D CAD sheet viewer](docs/assets/openmbs-demo.gif)
 
-<br/>
+<details>
+<summary>View full-resolution post-solve desktop screenshot (1920x1051 maximized)</summary>
 
-**Design, analyze, detail, cost, manufacture, and draft Pre-Engineered Metal Buildings (PEB) in one unified native enterprise platform.**  
-*Replicating the complete, industry-standard Metal Building Software (MBS) workflow—from customer proposal and 3D parametric geometry to ASCE 7-22 wind/snow loads, 2nd-order tapered frame solver, AISC 360-16 design checks, mini-storage unit layouts, mezzanines, 1:1 CNC DXF fabrication detailing, 7-stage MES shop tracking, and IFC4 BIM models.*
+![OpenMBS Desktop Workbench](docs/assets/openmbs-desktop.png)
 
-<br/>
-
-[⬇️ **Download Windows x64 Release**](https://github.com/kushal-at/OpenMBS/releases/download/v0.2.0/openmbs-v0.2.0-windows-x64.zip) &nbsp;&bull;&nbsp;
-[📦 **All Releases**](https://github.com/kushal-at/OpenMBS/releases) &nbsp;&bull;&nbsp;
-[🌐 **Live Web Showcase**](https://kushal-at.github.io/OpenMBS/) &nbsp;&bull;&nbsp;
-[📖 **20-Module Enterprise Workspace Guide**](#-the-20-module-enterprise-mbs-workspace)
-
-<br/>
-
-```text
-========================================================================================================================
- [ 1. Dashboard ] [ 2. Projects ] [ 3. Shape ] [ 4. Bays ] [ 5. Frames ] [ 6. Secondary ] [ 7. Features ] [ 8. Storage ]
- [ 9. Openings ] [ 10. Loads ] [ 11. Engineering ] [ 12. Detailing ] [ 13. Costing ] [ 14. BOM ] [ 15. Inventory ]
- [ 16. Manufacturing ] [ 17. Shipping ] [ 18. Quality QC ] [ 19. Drawing Sheets ] [ 20. Administration ]
-========================================================================================================================
-    [ 3D BIM Isometric ]    [ Frame-Only 3D ]    [ Roof Framing 3D ]    [ 2D Transverse Elevation ]    [ 2D Roof Plan ]
-```
-
-</div>
+</details>
 
 ---
 
-## 🌟 Why OpenMBS?
+## Quick Start (3 Commands)
 
-Metal Building Software (MBS) has been the trusted gold standard of the pre-engineered metal building industry for over 35 years. However, proprietary licensing fees ($10,000+ per workstation), closed file formats, and legacy 1990s user interfaces have kept metal building technology out of reach for modern fabricators and engineering firms.
-
-**OpenMBS is a ground-up, 100% open-source alternative** engineered in **pure Rust** with zero legacy bloat:
-
-| Capability | Legacy MBS | OpenMBS |
-|:---|:---:|:---:|
-| **Cost & License** | $10,000+ per seat + annual maintenance | **100% Free & Open-Source (MIT / Apache-2.0)** |
-| **Architecture** | 32-bit legacy C/C++ & Borland BDE | **Pure Safe Rust, 64-bit Native, Zero C/C++ dependencies** |
-| **Interface** | Legacy 90s dialogs & DOS-style inputs | **GPU-accelerated UI + Authentic 20-Module Enterprise Workspace** |
-| **Real-time 3D & 2D** | Static wireframe or external viewers | **5 Real-time Viewports: 3D BIM, Frame-Only, Roof Framing, 2D Elev, 2D Plan** |
-| **Structural Solver** | Black-box closed solver | **Open 2nd-order $P$-$\Delta$ 5-point Gauss tapered 3-plate I-element solver** |
-| **Building Codes** | ASCE 7, AISC 360, AISI S100 | **ASCE 7-22, AISC 360-16, AISI S100-16 with live ratio audit** |
-| **Mini-Storage & Lockers** | Separate expensive add-on module | **Built-in Mini-Storage Module: Corridors, Locker Grids, Roll-up Doors** |
-| **Mezzanines & Features** | Complex manual modeling | **Parametric Mezzanines, Canopies, Lean-tos, Parapets, Bridge Cranes** |
-| **BIM & CAD Deliverables** | Proprietary DXF / ASCII text | **1:1 CNC DXF, Anchor SVG, RF1 Assembly SVG, ER1 Erection Plan, ISO IFC4** |
-| **Shop & Shipping** | Standalone paperwork | **7-Stage MES Work Order Tracking & Flatbed Trailer Logistics** |
-| **Automation** | Proprietary macro scripts | **Native Headless CLI for CI/CD batch pipelines and automated runs** |
-| **Footprint & Startup** | 5+ GB install size, slow startup | **~7 MB portable download, instant sub-second launch** |
-
----
-
-## 💡 Why is OpenMBS ~7 MB while Legacy MBS is 5+ GB?
-
-A common question from engineers familiar with legacy metal building packages is: *How can OpenMBS deliver the entire MBS workflow at ~7 MB when legacy MBS requires 5+ GB?*
-
-1. **No Multimedia Bloat**: Legacy MBS installers bundle over 3.5 GB of uncompressed 1990s AVI/WMV tutorial videos and training media. OpenMBS hosts tutorials online and in interactive HTML5.
-2. **Procedural Geometry vs. Static Block Libraries**: Legacy software includes gigabytes of static 2D DWG block files. OpenMBS computes all 3D tapered I-sections, purlin lap splices, base plates, stiffeners, framed openings, and mini-storage locker partitions **parametrically on-demand in microseconds**.
-3. **Pure Rust Native Machine Code**: OpenMBS has zero heavy external runtimes—no 500 MB Chromium/Electron shell, no 800 MB Java VM, and no 2 GB Microsoft Access/Borland database runtime. It compiles directly to native 64-bit CPU instructions.
-4. **Embedded Vector & BIM Emitters**: Native Rust SVG, 1:1 CNC DXF, and ISO-10303-21 IFC4 STEP generators produce production drawings mathematically without third-party CAD DLLs.
-
----
-
-## 🚀 Download & Quick Start
-
-### 1. Download Native Windows Release (No Install Required)
-1. Download the latest pre-compiled package:  
-   👉 **[openmbs-v0.2.0-windows-x64.zip](https://github.com/kushal-at/OpenMBS/releases/download/v0.2.0/openmbs-v0.2.0-windows-x64.zip)** *(~7 MB)*
-2. Extract the folder anywhere on your computer.
-3. Double-click `openmbs-desktop.exe` to launch the full GPU-accelerated application.
-
-### 2. Run Headless Batch Pipeline via CLI
-OpenMBS includes a standalone command-line executable (`openmbs.exe`) for automated estimation, engineering audits, and batch drawing export:
-
-```powershell
-# Create a new PEB warehouse project in US Imperial units
-.\openmbs.exe peb-new warehouse.peb.json
-
-# Solve frame, optimize sections, and generate complete drawings/BIM bundle
-.\openmbs.exe peb-run warehouse.peb.json ./output/warehouse-bundle
-```
-
-The output bundle instantly generates:
-- `sheet_E1_anchor_plan.svg` — 2D foundation anchor bolt layout and column reactions
-- `sheet_RF1_shop_assembly.svg` — 2D rigid frame shop assembly sheet with piece-mark bubbles
-- `sheet_ER1_erection_plan.svg` — 2D roof and wall erection framing plan with grid lines & schedules
-- `shop_RF1.dxf` & `shop_C1.dxf` — 1:1 CNC profile cutting & bolt hole patterns ready for fabrication
-- `model.ifc` — ISO-10303-21 IFC4 STEP 3D model for Autodesk Revit, Tekla Structures & Trimble Connect
-- `verify_report.txt` — Plain-text MBS `.VER` design verification and stress ratio audit
-- `certification_letter.txt` — Professional Engineer stamped design certificate
-- `bom.csv` & `bomcheck.csv` — Reconciled fabrication bill of materials with piece marks
-- `costs.csv` — Multi-tier cost estimation breakdown
-
-### 3. Build From Source (Pure Rust)
-OpenMBS has zero external C/C++ or system dependencies:
+Requires the [Rust toolchain](https://rustup.rs/) (`2024` edition) and a C++20 compiler (`msvc` / `clang++` / `g++`; builds cleanly without extra setup on standard Rust host toolchains and includes automatic pure-Rust fallback kernels on non-x86_64 targets):
 
 ```bash
-# Clone the repository
-git clone https://github.com/kushal-at/OpenMBS.git
-cd OpenMBS
-
-# Run desktop application
-cargo run -p openmbs-desktop --release
+git clone https://github.com/kushal-at/OpenMBS.git && cd OpenMBS
+cargo run -p openmbs-cli -- peb-demo ./demo-out      # Generates full PEB calcs, E1/RF1/ER1 SVG+DXF, NC1, IFC4 STEP, BOM
+cargo run -p openmbs-desktop --release                # Launches interactive 3D/2D desktop workbench (press F5 to solve)
 ```
 
----
-
-## 📋 The 20-Module Enterprise MBS Workspace
-
-OpenMBS replicates the authentic, end-to-end Metal Building Software production pipeline across 20 dedicated enterprise modules:
-
-| # | Module | Core Functionality |
-|---|---|---|
-| **1** | **Dashboard** | Business overview, active project status, pending approvals, total building area, steel tonnage, and quotation value |
-| **2** | **Project Lifecycle** | Multi-building project management (e.g. BLD-001 Warehouse + BLD-002 Office), customer billing/delivery info, stage tracking |
-| **3** | **Building Shape** | Parametric envelope: Span Width, Left/Right Eave Heights, Total Length, Roof Slope (Gable / Single Slope / Multi-Span) |
-| **4** | **Bay Spacing** | Non-uniform bay lengths, frame lines (`FL-1` to `FL-N`), and sidewall/roof diagonal rod/cable X-bracing assignments |
-| **5** | **Rigid Frames** | Linearly tapered 3-plate welded I-sections (web depth, flange width, plate thicknesses), moment releases, and 1-click AISC auto-sizer |
-| **6** | **Secondary Framing** | Cold-formed 8"-12" Z-purlins, C-girts, eave struts, bypass vs. flush framing, flange braces, and sag rods |
-| **7** | **Building Features** | Cantilevered & strutted canopies, lean-to sheds, extended parapets, bridge crane runway brackets, and 2nd-floor mezzanines |
-| **8** | **Mini-Storage** | Dedicated self-storage module: unit locker layouts (5x10, 10x10, 10x20), interior climate corridors, and roll-up doors |
-| **9** | **4-Wall Openings** | Overhead doors, walk doors, and windows with automatic jamb/header framing and **automatic cold-formed girt trimming** |
-| **10** | **Codes & Hazard Loads** | ASCE 7-22 directional MWFRS wind pressure distribution ($K_z, q_z, G, C_p, \pm GC_{pi}$), ground snow, and LRFD/ASD combinations |
-| **11** | **Engineering Review** | 2nd-order $P$-$\Delta$ sway analysis, governing load combinations, AISC 360-16 / AISI S100-16 interaction ratios, PE stamped sign-off |
-| **12** | **Detailing** | DG-4 extended 4-bolt / 8-bolt moment end-plates, DG-1 column base plates, anchor rods, and stiffener plate detailing |
-| **13** | **Cost Estimation** | 4-Tier quotation proposals (V1 Standard, V2 Architectural, V3 High-R Thermal, V4 Custom), material margins, and profit takeoff |
-| **14** | **Bill of Materials** | Full itemized steel takeoff: plate weight, cold-formed footage, fasteners, and piece-mark reconciliation (`BOMCHECK`) |
-| **15** | **Inventory & Database** | Hot-rolled steel catalog (ASTM A572 Gr 50 / A36), cold-formed coils (ASTM A653), shop labor rates, and `DBCHECK` audit |
-| **16** | **Manufacturing MES** | 7-Stage shop tracking: Plate Cutting $\to$ Fitting $\to$ Welding $\to$ Drilling $\to$ Blast/Paint $\to$ QA Inspection $\to$ Shipping Staging |
-| **17** | **Shipping Logistics** | 48ft flatbed trailer dispatch, axle load distribution, center-of-gravity balance, and multi-truck transport scheduling |
-| **18** | **Quality Control** | Automated 3D geometric clash detection (cross-bracing vs. doors, crane clearances, and mezzanine column conflicts) |
-| **19** | **Drawing Sheets** | Sheet E1 Anchor Plan, Sheet RF1 Shop Assembly, Sheet ER1 Erection Plan, 1:1 CNC Shop DXF profiles, and ISO IFC4 BIM models |
-| **20** | **Administration** | Role-based permissions (Executive, PE Engineer, Detailer, Estimator, Shop Foreman, QC Inspector) and audit logging |
+> **Windows binary releases:** Prebuilt desktop bundles are published on the [GitHub Releases](https://github.com/kushal-at/OpenMBS/releases) page.
+> Inside the desktop app, press **`F5`** (or click **Calculate [F5]**) to run the live C++20 + x86-64 SSE2 solver, orbit the 3D warehouse, and inspect sheets in **Drawings → Open Interactive 2D CAD Vector Viewer Canvas**.
 
 ---
 
-## 📐 Multi-Mode Viewport
+## What OpenMBS Produces Out of the Box
 
-OpenMBS provides five real-time hardware-accelerated viewport modes:
+Every `peb-demo` or `peb-run` export generates engineering calculations, fabrication CNC files, BIM geometry, and dimensioned vector drawings directly from the solved model:
 
-1. **3D BIM Isometric**: Complete 3D spatial orbit, pan, and zoom showing primary tapered frames, secondary purlins and girts, framed openings, mezzanine platforms, and diagonal cross-bracing.
-2. **Frame-Only 3D**: Focus view isolating primary structural frames, haunches, splices, base plates, and moment connections.
-3. **Roof Framing 3D**: Dedicated structural roof framing perspective displaying purlin lines, lap splices, sag rods, and roof X-bracing.
-4. **2D Transverse Elevation**: Authentic MBS DESED-style cross-section showing clear span, left/right eave heights, roof slope, ridge elevation, and member depth profiles.
-5. **2D Roof Plan**: Plan view showing longitudinal bay spacing, frame lines (`FL-1`..`FL-N`), purlin runs, and diagonal cable bracing.
+| Erection Plan (`Sheet ER1`) | Foundation Anchor Bolt Plan (`Sheet E1`) | Rigid Frame Shop Assembly (`Mark RF1`) |
+| :---: | :---: | :---: |
+| ![Roof and Wall Erection Plan ER1](docs/assets/sheet_ER1_erection_plan.svg) | ![Foundation Anchor Bolt Plan E1](docs/assets/sheet_E1_anchor_plan.svg) | ![Rigid Frame Shop Assembly RF1](docs/assets/shop_RF1.svg) |
+
+Full export bundles also include DXF CAD sheets (`anchor_plan.dxf`, `erection_plan.dxf`), ISO 10303-21 IFC4 STEP 3D models (`export_ifc4`), `DSTV NC1` plate profiles, verification reports (`verify`), database consistency checks (`dbcheck`), and CSV BOM / cost ledgers.
 
 ---
 
-## 🏗️ 10-Crate Modular Pure-Rust Architecture
+## Practical Use Cases
 
-OpenMBS is built as a 10-crate modular workspace with zero unsafe code and zero external native dependencies:
+- **Rapid PEB Estimating & Parametric Sizing:** Configure span, eave height, roof slope, bay spacings, tapered rigid frames, mezzanines, canopies, cranes, lean-tos, and wall openings to get deterministic steel tonnage (`kg`), member utilizations, and itemized cost breakdowns in seconds.
+- **Tapered Web-Frame & P-Delta Analysis (AISC 360-16 / DG-25):** Solve variable-depth built-up I-sections using exact 5-point Gauss-Legendre numerical integration across tapered elements (`K_e + K_g`), optional AISC Chapter C **Direct Analysis Method** (`0.80E` stiffness reduction + `0.002 Y_i` notional loads), discrete flange-brace `C_b` computation, and combined wind + snow + crane + seismic load combinations.
+- **Automated Connection & Anchor Checks:** Evaluate AISC 360-16 / DG-4 4-bolt and 8-bolt extended moment end-plates (eave knee and ridge splices) and ACI 318 column base-plate + anchor rod breakout / bolt shear ratios.
+- **Shop Drafting & BIM Interoperability:** Generate production-oriented 2D SVGs/DXFs (`E1`, `RF1`, `ER1`, 1:1 base plates), `DSTV NC1` fabrication files, and ISO 10303-21 `IFC4` models for downstream detailing pipelines without proprietary file lock-in.
+
+---
+
+## Architecture & Native Solver
+
+OpenMBS uses a 10-crate Cargo workspace paired with native C++20 and x86-64 assembly kernels inside `crates/solver`:
+
+- **x86-64 SSE2 Assembly (`crates/solver/native/simd_kernels_x64.s`):** Dual-ABI (`System V` & `Win64`) packed SSE2 `f64` primitives (`openmbs_axpy_f64_x64`, `openmbs_dot_f64_x64`) built with explicit non-executable stack annotations.
+- **C++20 Frame Kernel (`crates/solver/native/solver_kernel.cpp`):** 5-point Gauss-Legendre tapered Euler-Bernoulli stiffness/geometric-stiffness integration and Jacobi-scaled linear system solver, compiled automatically via `crates/solver/build.rs` with seamless portable Rust fallback on non-x86_64 architectures.
+- **Workspace Crates:**
 
 ```text
-openmbs/
-├── crates/
-│   ├── units/       # Exact NIST unit conversions (ft, in, kips, psf, ksi <-> m, kN, kPa, MPa)
-│   ├── solver/      # 2D tapered 3-plate I-element solver with 5-point Gauss & 2nd-order P-Delta
-│   ├── inventory/   # Steel plate catalog, cold-formed shapes, costing rates & DBCHECK audit
-│   ├── geometry/    # 3D PEB geometry, bay spacing, girt trimming, lean-tos, canopies, mezzanines, mini-storage
-│   ├── codes/       # ASCE 7-22 wind/snow/seismic generator, AISC 360-16 & AISI S100-16 design
-│   ├── detailing/   # DG-4 end-plates, DG-1 base plates, anchor rods, BOMCHECK, 3D clash audit
-│   ├── drawings/    # Sheet E1 SVG, Sheet RF1 SVG, Sheet ER1 SVG, 1:1 CNC Shop DXF, and ISO IFC4 BIM
-│   ├── core/        # Unified orchestration pipeline, multi-building, MES tracking, shipping & manifest
-│   ├── cli/         # Command-line interface for batch execution and CI automation
-│   └── desktop/     # GPU-accelerated native desktop GUI with 20-module enterprise workspace & 5-mode viewport
-├── web/             # Product showcase landing page with interactive HTML5 3D wireframe viewer
-└── tests/           # 43+ comprehensive engineering verification and numerical sanity tests
+crates/
+├── units/      # Type-safe SI / US Customary units & fractional feet-inch formatting
+├── solver/     # Hybrid Rust + C++20 + x86-64 SSE2 (.s) 2D P-Delta frame & static-condensation solver
+├── inventory/  # Built-up/hot-rolled section catalog, purlin/girt specs, anchor & dbcheck validators
+├── geometry/   # Parametric PEB buildings, multi-bay layouts, tapered frames, openings, canopies, cranes
+├── codes/      # ASCE 7-22 wind/snow/seismic loads, AISI cold-formed purlins, AISC 360-16 & DG-25 checks
+├── detailing/  # AISC 360-16 / DG-4 moment end-plates, ACI 318 base plates, clashes, BOM, CNC/IFC4 STEP
+├── drawings/   # Vector SVG/DXF generators (E1 Anchor Plan, RF1 Shop Frame, ER1 Erection Plan) & DSTV NC1
+├── core/       # EngineeringProject orchestration, single/multi-building runners, release gates, cost & ZIP bundles
+├── cli/        # Headless automation CLI (project-run, peb-new, peb-run, peb-demo, verify, dbcheck)
+└── desktop/    # eframe/egui workbench (6 3D/2D viewport modes, CADViewer2D caliper, live property editors)
 ```
 
 ---
 
-## 🧪 Rigorous Engineering Verification
+## Interactive Desktop Workbench
 
-OpenMBS is backed by 43 automated engineering verification tests verifying:
-- **Cantilever & Simply-Supported Benchmarks**: Deflections and bending moments within 0.1% of closed-form Euler-Bernoulli solutions.
-- **Tapered I-Beam Quadrature**: 5-point Gauss-Legendre numerical integration verified against exact analytical integrals.
-- **Second-Order $P$-$\Delta$**: Iterative geometric stiffness convergence and sway amplification.
-- **Global Equilibrium**: Total horizontal shear and vertical reaction summation matches applied hazard loads exactly.
-- **AISC 360-16 Code Capacity**: Slender-web flexural reductions ($R_{pg}$), lateral-torsional buckling (LTB), and web shear ($C_{v1}$).
-- **BOMCHECK & 3D Clash Testing**: Geometric interference verification between structural cross-bracing and wall door openings.
+Launch `cargo run -p openmbs-desktop --release` for the full GUI:
 
-Run the test suite at any time:
+- **6 Viewport Modes:** `Isometric`, `Rigid Frames`, `Roof Framing`, `Elevation`, `Roof Plan`, and `Drawing Sheets` (`CADViewer2D` supporting live layer toggles, zoom/fit, and real-world 2D distance caliper).
+- **Live Engineering Controls:** Toggle **Direct Analysis**, configure **Seismic `S_ds` / `R`**, wind exposure (`B`/`C`/`D`), risk category (`I`–`IV`), LRFD/ASD design method, US/SI units, ZIP climate hazard presets, and inspect governing clauses per member and load combination.
+
+---
+
+## Current Capabilities & Honest Scope (`v0.2.0`)
+
+| Area | Implemented in `v0.2.0` | Current Scope / Notes |
+| --- | --- | --- |
+| **Frame Solver** | 2D tapered PEB frame FEA (Gauss-5 + `K_e + K_g` P-Delta), Direct Analysis (`0.80E` + `0.002 Y_i`), C++20 + x86-64 `.s` FFI | Rigid diaphragm horizontal distribution between frame lines; no 3D plate/shell FEM |
+| **Building Codes** | ASCE 7-22 MWFRS wind & snow, AISC 360-16 Ch. F2/F4/F5 (`Lp`/`Lr`/`Rpc`/`C_b`) & H1, DG-25, AISI purlin/girt checks | Seismic uses simplified equivalent lateral force (`S_ds` / `R`), not full modal response spectrum |
+| **Connections** | DG-4 extended moment end-plates (4/8-bolt) + ACI 318 anchor breakout & base-plate checks (`Manufacturer` / `ByOthers`) | Standard PEB moment splices & column bases; custom gussets/trusses out of scope |
+| **CAD / BIM / CNC** | SVG & DXF (`E1`, `ER1`, 1:1 Base Plate), `RF1` shop SVG, `DSTV NC1`, ISO 10303-21 `IFC4` STEP | 2D orthographic drawings + 3D IFC4 member/end-plate solids |
+| **Multi-Building & CLI** | `project-run` batch solver for multi-building projects + single-building `peb-run` / `verify` / `dbcheck` | Exports unsigned draft engineering package unless EOR review gates pass |
+| **ERP / Shop UI** | Project Explorer navigation across Engineering, Drawings, Material List, Cost Estimate, Work Orders, Shipping List | **Preview:** Material List, Cost Estimate, Work Orders, Shipping List, and 4-Tier Quote views show static/sample ERP layout previews |
+
+> **Engineering Notice:** Output bundles carry an explicit `UNSIGNED DRAFT` notice unless sealed by an Engineer of Record (EOR). Verify all structural calculations, load paths, and connection details independently before fabrication or construction.
+
+---
+
+## CLI Command Reference
+
 ```bash
-cargo test --workspace
+# Headless PEB & batch workflows
+openmbs-cli peb-new project_v2.json
+openmbs-cli peb-run project_v2.json ./out-peb
+openmbs-cli project-run project_v2.json ./out-batch
+openmbs-cli verify project_v2.json
+openmbs-cli dbcheck project_v2.json
+openmbs-cli peb-demo ./demo-out
 ```
 
 ---
 
-## 🤝 Contributing & Community
+## Verification
 
-OpenMBS is built by structural engineers, metal building detailers, and software craftspeople who believe engineering software should be transparent, accessible, and fast.
+Every commit in the workspace is verified with formatting, strict warnings-as-errors linting, and the full test suite (`73` tests across all 10 crates):
 
-- **Found a bug or code discrepancy?** Open an [Issue](https://github.com/kushal-at/OpenMBS/issues).
-- **Want to add a feature or manufacturer profile?** Fork the repository and open a [Pull Request](https://github.com/kushal-at/OpenMBS/pulls).
-- **Suggestions for the GUI workflow?** Join the discussion in [Discussions](https://github.com/kushal-at/OpenMBS/discussions).
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+```
 
----
+## Contributing
 
-## 📄 License
+Contributions — especially verification benchmarks, AISC/ASCE code checks, CAD/BIM exporters, and UI improvements — are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup and check guidelines.
 
-OpenMBS is distributed under the dual **MIT / Apache-2.0** license. You are free to use it for personal, academic, or commercial projects.
+## License
+
+Licensed under the [MIT License](LICENSE).
