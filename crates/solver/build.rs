@@ -71,11 +71,22 @@ fn main() {
             .arg("-D_CRT_SECURE_NO_WARNINGS")
             .arg("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
     }
-    let status = cpp_cmd.status().expect("failed to invoke clang++");
-    assert!(
-        status.success(),
-        "clang++ failed compiling solver_kernel.cpp"
-    );
+    let status = match cpp_cmd.status() {
+        Ok(s) if s.success() => s,
+        Ok(s) => {
+            println!(
+                "cargo:warning=clang++ failed compiling solver_kernel.cpp ({s}); openmbs-solver using pure-Rust fallback"
+            );
+            return;
+        }
+        Err(err) => {
+            println!(
+                "cargo:warning=failed to invoke clang++ ({err}); openmbs-solver using pure-Rust fallback"
+            );
+            return;
+        }
+    };
+    let _ = status;
 
     let mut asm_cmd = Command::new(&clang);
     asm_cmd
@@ -89,23 +100,46 @@ fn main() {
     if !target.is_empty() {
         asm_cmd.arg(format!("--target={target}"));
     }
-    let status = asm_cmd.status().expect("failed to invoke clang for .s");
-    assert!(
-        status.success(),
-        "clang failed assembling simd_kernels_x64.s"
-    );
+    match asm_cmd.status() {
+        Ok(s) if s.success() => {}
+        Ok(s) => {
+            println!(
+                "cargo:warning=clang failed assembling simd_kernels_x64.s ({s}); openmbs-solver using pure-Rust fallback"
+            );
+            return;
+        }
+        Err(err) => {
+            println!(
+                "cargo:warning=failed to invoke clang for .s ({err}); openmbs-solver using pure-Rust fallback"
+            );
+            return;
+        }
+    }
 
     if lib_path.exists() {
         let _ = std::fs::remove_file(&lib_path);
     }
-    let status = Command::new(&archiver)
+    match Command::new(&archiver)
         .arg("rcs")
         .arg(&lib_path)
         .arg(&cpp_obj)
         .arg(&asm_obj)
         .status()
-        .expect("failed to invoke archiver");
-    assert!(status.success(), "archiver failed building static library");
+    {
+        Ok(s) if s.success() => {}
+        Ok(s) => {
+            println!(
+                "cargo:warning=archiver failed building static library ({s}); openmbs-solver using pure-Rust fallback"
+            );
+            return;
+        }
+        Err(err) => {
+            println!(
+                "cargo:warning=failed to invoke archiver ({err}); openmbs-solver using pure-Rust fallback"
+            );
+            return;
+        }
+    }
 
     println!("cargo:rustc-cfg=openmbs_native_kernel");
     println!("cargo:rustc-link-search=native={}", out_dir.display());

@@ -1,7 +1,11 @@
-//! Pure-Rust drafting & BIM interchange:
+//! Pure-Rust drafting, 3D mesh, report, spreadsheet & BIM interchange:
 //! - Erection drawings (Anchor Bolt Plan + Roof/Frame Arrangement) in SVG & DXF
-//! - Shop fabrication assembly sheets (tapered elevation, hole & weld tables, BOM) in SVG & 1:1 DXF
-//! - Valid ISO-10303-21 IFC4 STEP file export for 3D BIM viewers & clash inspection
+//! - Shop fabrication assembly sheets (tapered elevation, hole & weld tables, BOM) in SVG, 1:1 DXF & DSTV NC1
+//! - 3D interchange: ISO-10303-21 IFC4 STEP, Wavefront OBJ, ASCII STL, embedded glTF 2.0
+//! - Reports & tables: PDF 1.4 engineering report & OpenXML XLSX multi-sheet workbook
+
+pub mod formats;
+pub use formats::{export_gltf, export_obj, export_pdf_report, export_stl, export_xlsx_workbook};
 
 use openmbs_detailing::{DetailModel, PartCategory, PartOccurrence};
 use openmbs_geometry::BuildingSpec;
@@ -1131,5 +1135,57 @@ mod tests {
         assert!(nc1.contains("SI\n"));
         assert!(nc1.ends_with("EN\n"));
         assert_eq!(nc1.matches("\nEN\n").count(), 1);
+    }
+
+    #[test]
+    fn generates_valid_obj_stl_gltf_pdf_and_xlsx_outputs() {
+        let b = BuildingSpec::default();
+        let db = CompanyDatabase::default();
+        let detail = build_detail_model(
+            &b,
+            &db.built_up_sections[2],
+            &db.built_up_sections[2],
+            &db,
+            "RED-OX",
+            AnchorSupplyScope::ByManufacturer,
+            150_000.0,
+            80_000.0,
+            100_000.0,
+            30_000.0,
+            50_000.0,
+            35_000.0,
+            DesignMethod::LRFD,
+        );
+
+        let obj = export_obj("Demo Building", &detail);
+        assert!(obj.contains("\no "));
+        assert!(obj.contains("\nv "));
+        assert!(obj.contains("\nf "));
+
+        let stl = export_stl("Demo Building", &detail);
+        assert!(stl.starts_with("solid Demo_Building"));
+        assert!(stl.contains("facet normal"));
+        assert!(stl.trim_end().ends_with("endsolid Demo_Building"));
+
+        let gltf = export_gltf("Demo Building", &detail);
+        assert!(gltf.contains("\"version\": \"2.0\""));
+        assert!(gltf.contains("data:application/octet-stream;base64,"));
+
+        let pdf = export_pdf_report(
+            "OpenMBS Test Report",
+            &[("Summary", "Line 1 (parens) \\ ok\nLine 2")],
+        );
+        assert!(pdf.starts_with(b"%PDF-1.4\n"));
+        assert!(pdf.windows(5).any(|w| w == b"%%EOF"));
+
+        let xlsx = export_xlsx_workbook(&[(
+            "BOM",
+            vec![
+                vec!["Mark".into(), "Count".into(), "Mass".into()],
+                vec!["RF1".into(), "4".into(), "1250.5".into()],
+            ],
+        )]);
+        assert!(xlsx.starts_with(b"PK\x03\x04"));
+        assert!(xlsx.windows(4).any(|w| w == b"PK\x05\x06"));
     }
 }

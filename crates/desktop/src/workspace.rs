@@ -151,7 +151,20 @@ pub fn navigation(ctx: &egui::Context, active: &mut MbsTab, filter: &mut String)
                         .default_open(true)
                         .show(ui, |ui| {
                             for tab in items {
-                                if ui.selectable_label(*active == tab, tab.title()).clicked() {
+                                let icon_color = if *active == tab {
+                                    LINK
+                                } else {
+                                    Color32::from_rgb(75, 85, 99)
+                                };
+                                if crate::icons::nav_item(
+                                    ui,
+                                    *active == tab,
+                                    tab.icon(),
+                                    tab.title(),
+                                    icon_color,
+                                )
+                                .clicked()
+                                {
                                     *active = tab;
                                 }
                             }

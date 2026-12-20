@@ -6,7 +6,7 @@ impl App {
         let mut apply_preset = false;
         let presets = BuildingSpec::presets();
 
-        egui::Window::new(" New Metal Building Project Wizard")
+        egui::Window::new("New Metal Building Project Wizard")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -140,7 +140,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .button(
-                            RichText::new(" Create Building & Open Workspace")
+                            RichText::new("Create Building & Open Workspace")
                                 .strong()
                                 .color(workspace::SUCCESS)
                                 .size(14.0),
@@ -181,6 +181,7 @@ impl App {
                 }
 
                 let mut project = EngineeringProject::default();
+                apply_user_preferences(&mut project);
                 if let Some((_, snow, wind, exp)) = lookup_us_climate_zip(&self.wizard_zip) {
                     project.hazard.ground_snow_pg_kpa = snow;
                     project.hazard.wind_speed_mps = wind;
@@ -226,7 +227,7 @@ impl App {
             return;
         };
 
-        egui::Window::new(" PEB Structural Synthesis Results Summary")
+        egui::Window::new("PEB Structural Synthesis Results Summary")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -239,9 +240,9 @@ impl App {
                     workspace::ERROR
                 };
                 let status_text = if passed {
-                    " STRUCTURAL DESIGN CODE COMPLIANT (AISC 360-16 / AISI S100)"
+                    "STRUCTURAL DESIGN CODE COMPLIANT (AISC 360-16 / AISI S100)"
                 } else {
-                    " STRUCTURAL OVERSTRESS DETECTED (Unity > 1.000)"
+                    "STRUCTURAL OVERSTRESS DETECTED (Unity > 1.000)"
                 };
 
                 ui.label(
@@ -305,14 +306,22 @@ impl App {
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.label("Base Cost Buildup:");
-                            ui.label(format!("${:.2}", run.total_minor as f64 / 100.0));
+                            ui.label(format!(
+                                "{} {:.2}",
+                                self.project.base_rates.currency,
+                                run.total_minor as f64 / 100.0
+                            ));
                         });
                         if let Some(q) = self.project.quotations.first() {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label("Firm Fixed Price:");
                                 ui.colored_label(
                                     workspace::WARNING,
-                                    format!("${:.2}", q.selling_price_cents as f64 / 100.0),
+                                    format!(
+                                        "{} {:.2}",
+                                        self.project.base_rates.currency,
+                                        q.selling_price_cents as f64 / 100.0
+                                    ),
                                 );
                             });
                         }
@@ -330,7 +339,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .button(
-                            RichText::new(" View Vector CAD Drawings")
+                            RichText::new("View Vector CAD Drawings")
                                 .strong()
                                 .color(workspace::LINK),
                         )
@@ -340,7 +349,7 @@ impl App {
                     }
                     if ui
                         .button(
-                            RichText::new(" View 4-Tier Proposal")
+                            RichText::new("View 4-Tier Proposal")
                                 .strong()
                                 .color(workspace::WARNING),
                         )

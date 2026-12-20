@@ -1,4 +1,5 @@
 /target/
+/target-gnu/
 /.tools/
 /.research_work/
 /MBS_COMPLETE_RESEARCH/

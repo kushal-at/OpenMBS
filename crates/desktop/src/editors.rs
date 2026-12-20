@@ -17,7 +17,7 @@ impl App {
             MbsTab::Dashboard => self.draw_overview(ui),
 
             MbsTab::Projects => {
-                ui.heading(" Projects & Multi-Building Coordination");
+                ui.heading("Projects & Multi-Building Coordination");
                 ui.label("Manage project details, customer CRM, and multiple buildings.");
                 ui.separator();
 
@@ -387,7 +387,7 @@ impl App {
             }
 
             MbsTab::RigidFrames => {
-                ui.heading(" Rigid Frames & Primary Framing (UI-0005)");
+                ui.heading("Rigid Frames & Primary Framing");
                 ui.label("Tapered built-up 3-plate welded I-sections and AISC auto-sizing.");
                 ui.separator();
 
@@ -500,7 +500,7 @@ impl App {
             }
 
             MbsTab::SecondaryFraming => {
-                ui.heading(" Secondary Framing (Purlins, Girts & Bracing)");
+                ui.heading("Secondary Framing (Purlins, Girts & Bracing)");
                 ui.label("Cold-formed Z/C purlins, girts, eave struts, sag rods & flange braces.");
                 ui.separator();
 
@@ -554,10 +554,10 @@ impl App {
             }
 
             MbsTab::FeaturesCranes => {
-                ui.heading(" Features: Mezzanines, Canopies & Cranes");
+                ui.heading("Features: Mezzanines, Canopies & Cranes");
                 let b = &mut self.project.building;
 
-                ui.collapsing("Mezzanines & Floor Systems (F-0105)", |ui| {
+                ui.collapsing("Mezzanines & Floor Systems", |ui| {
                     if ui.button("+ Add Mezzanine").clicked() {
                         b.mezzanines.push(MezzanineSpec {
                             id: format!("MZ{}", b.mezzanines.len() + 1),
@@ -587,7 +587,7 @@ impl App {
                     }
                 });
 
-                ui.collapsing("Lean-To Attachments (F-0004)", |ui| {
+                ui.collapsing("Lean-To Attachments", |ui| {
                     if ui.button("+ Add Lean-To").clicked() {
                         b.lean_tos.push(LeanToSpec {
                             id: format!("LT{}", b.lean_tos.len() + 1),
@@ -615,7 +615,7 @@ impl App {
                     }
                 });
 
-                ui.collapsing("Canopies & Overhangs (F-0001 / F-0112)", |ui| {
+                ui.collapsing("Canopies & Overhangs", |ui| {
                     if ui.button("+ Add Canopy").clicked() {
                         b.canopies.push(CanopySpec {
                             id: format!("CAN{}", b.canopies.len() + 1),
@@ -641,7 +641,7 @@ impl App {
                     }
                 });
 
-                ui.collapsing("Overhead Bridge Cranes (F-0118 / F-0119)", |ui| {
+                ui.collapsing("Overhead Bridge Cranes", |ui| {
                     if ui.button("+ Add Overhead Crane").clicked() {
                         b.cranes.push(CraneSpec {
                             id: format!("CRN{}", b.cranes.len() + 1),
@@ -681,7 +681,7 @@ impl App {
             }
 
             MbsTab::MiniStorage => {
-                ui.heading(" Mini-Storage Facility Designer (F-0106)");
+                ui.heading("Mini-Storage Facility Designer");
                 ui.label(
                     "Dedicated self-storage building configuration and rentable locker layout.",
                 );
@@ -767,7 +767,7 @@ impl App {
             }
 
             MbsTab::Openings => {
-                ui.heading(" 4-Wall Framed Openings (UI-0006)");
+                ui.heading("4-Wall Framed Openings");
                 let b = &mut self.project.building;
 
                 ui.label("Add Opening Preset:");
@@ -892,36 +892,58 @@ impl App {
             }
 
             MbsTab::CodesLoads => {
-                ui.heading(" Codes & Hazard Loads (ASCE 7-22 / AISC 360-16)");
+                ui.heading("Codes & Hazard Loads (ASCE 7-22 / AISC 360-16)");
                 let h = &mut self.project.hazard;
 
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Basic Wind Speed V (mph):");
-                    let mut v_mph = Speed::from_mps(h.wind_speed_mps).mph();
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut v_mph)
-                                .range(70.0..=220.0)
-                                .speed(1.0),
-                        )
-                        .changed()
-                    {
-                        h.wind_speed_mps = Speed::from_mph(v_mph).mps();
+                ui.horizontal_wrapped(|ui| match sys {
+                    UnitSystem::ImperialUS => {
+                        ui.label("Basic Wind Speed V (mph):");
+                        let mut v_mph = Speed::from_mps(h.wind_speed_mps).mph();
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut v_mph)
+                                    .range(70.0..=220.0)
+                                    .speed(1.0),
+                            )
+                            .changed()
+                        {
+                            h.wind_speed_mps = Speed::from_mph(v_mph).mps();
+                        }
+                    }
+                    UnitSystem::MetricSI => {
+                        ui.label("Basic Wind Speed V (m/s):");
+                        ui.add(
+                            egui::DragValue::new(&mut h.wind_speed_mps)
+                                .range(30.0..=100.0)
+                                .speed(0.5)
+                                .max_decimals(1),
+                        );
                     }
                 });
 
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Ground Snow pg (psf):");
-                    let mut pg_psf = Pressure::from_kpa(h.ground_snow_pg_kpa).psf();
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut pg_psf)
-                                .range(0.0..=120.0)
-                                .speed(1.0),
-                        )
-                        .changed()
-                    {
-                        h.ground_snow_pg_kpa = Pressure::from_psf(pg_psf).kpa();
+                ui.horizontal_wrapped(|ui| match sys {
+                    UnitSystem::ImperialUS => {
+                        ui.label("Ground Snow pg (psf):");
+                        let mut pg_psf = Pressure::from_kpa(h.ground_snow_pg_kpa).psf();
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut pg_psf)
+                                    .range(0.0..=120.0)
+                                    .speed(1.0),
+                            )
+                            .changed()
+                        {
+                            h.ground_snow_pg_kpa = Pressure::from_psf(pg_psf).kpa();
+                        }
+                    }
+                    UnitSystem::MetricSI => {
+                        ui.label("Ground Snow pg (kPa):");
+                        ui.add(
+                            egui::DragValue::new(&mut h.ground_snow_pg_kpa)
+                                .range(0.0..=6.0)
+                                .speed(0.05)
+                                .max_decimals(2),
+                        );
                     }
                 });
 
@@ -967,92 +989,134 @@ impl App {
             MbsTab::Detailing => self.draw_connection_results(ui),
 
             MbsTab::Costing => {
-                ui.heading(" Costing, Pricing & Multi-Tier Quotations");
+                ui.heading("Costing, Pricing & Multi-Tier Quotations");
                 ui.label("Complete 4-tier cost buildup and quotation version comparisons.");
                 ui.separator();
 
+                let cur = self.project.base_rates.currency.clone();
                 let r = &mut self.project.base_rates;
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Currency:");
                     ui.text_edit_singleline(&mut r.currency);
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Steel Rate (cents/kg):");
-                    ui.add(egui::DragValue::new(&mut r.steel_minor_per_kg).range(50..=1000));
+                    let mut rate = r.steel_minor_per_kg as f64 / 100.0;
+                    ui.label(format!("Steel Rate ({}/kg):", r.currency));
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut rate)
+                                .range(0.50..=10.00)
+                                .speed(0.05)
+                                .max_decimals(2),
+                        )
+                        .changed()
+                    {
+                        r.steel_minor_per_kg = (rate * 100.0).round() as u64;
+                    }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Fabrication Rate (cents/kg):");
-                    ui.add(egui::DragValue::new(&mut r.fabrication_minor_per_kg).range(20..=500));
+                    let mut rate = r.fabrication_minor_per_kg as f64 / 100.0;
+                    ui.label(format!("Fabrication Rate ({}/kg):", r.currency));
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut rate)
+                                .range(0.20..=5.00)
+                                .speed(0.05)
+                                .max_decimals(2),
+                        )
+                        .changed()
+                    {
+                        r.fabrication_minor_per_kg = (rate * 100.0).round() as u64;
+                    }
                 });
 
                 ui.separator();
-                if let Some(r) = self.current_run() {
+                if let Some(run) = self.current_run().cloned() {
                     ui.label(
                         RichText::new("Calculated Project Cost Takeoff (Current Run):").strong(),
                     );
-                    for line in &r.costs {
+                    for line in &run.costs {
                         ui.label(format!(
-                            "{}: {:.1} {} @ {:.2} -> {} {:.2} ({})",
+                            "{}: {:.1} {} @ {:.2} -> {cur} {:.2} ({})",
                             line.description,
                             line.quantity,
                             line.unit,
                             line.rate_minor as f64 / 100.0,
-                            self.project.base_rates.currency,
                             line.total_minor as f64 / 100.0,
                             line.rule_trace
                         ));
                     }
                     ui.label(
                         RichText::new(format!(
-                            "Subtotal: {} {:.2} | Markup: {} {:.2} | Total: {} {:.2}",
-                            self.project.base_rates.currency,
-                            r.subtotal_minor as f64 / 100.0,
-                            self.project.base_rates.currency,
-                            r.markup_minor as f64 / 100.0,
-                            self.project.base_rates.currency,
-                            r.total_minor as f64 / 100.0
+                            "Subtotal: {cur} {:.2} | Markup: {cur} {:.2} | Total: {cur} {:.2}",
+                            run.subtotal_minor as f64 / 100.0,
+                            run.markup_minor as f64 / 100.0,
+                            run.total_minor as f64 / 100.0
                         ))
                         .strong(),
                     );
+                    if ui
+                        .button("Generate 4-Tier Quote from Current Run")
+                        .clicked()
+                    {
+                        self.project.quotations = generate_quotations_from_run(&self.project, &run);
+                        self.message =
+                            "Generated 4 live quotation tiers from the current run.".into();
+                    }
                 } else {
                     ui.colored_label(
                         workspace::WARNING,
-                        "Run Analysis (F5) to compute itemized project costs from current geometry and rates.",
+                        "Run Analysis (F5) to compute itemized project costs and generate live quotations.",
                     );
                 }
 
                 ui.separator();
-                ui.label(
-                    RichText::new("Sample Quotation Proposal Records (Static Preview):").strong(),
-                );
-                for q in &self.project.quotations {
+                ui.label(RichText::new("Quotation Proposal Records:").strong());
+                if self.project.quotations.is_empty() {
+                    ui.label(
+                        "No quotations yet. Analyze the building and click Generate 4-Tier Quote.",
+                    );
+                }
+                let mut toggle_approve = None;
+                for (idx, q) in self.project.quotations.iter().enumerate() {
                     ui.group(|ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&q.version_id).strong().color(workspace::LINK));
                             ui.label(&q.description);
                         });
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(format!("Cost: ${:.2}", q.total_cost_cents as f64 / 100.0));
                             ui.label(format!(
-                                "Selling Price: ${:.2}",
+                                "Cost: {cur} {:.2}",
+                                q.total_cost_cents as f64 / 100.0
+                            ));
+                            ui.label(format!(
+                                "Selling Price: {cur} {:.2}",
                                 q.selling_price_cents as f64 / 100.0
                             ));
                             ui.label(format!("Margin: {:.1}%", q.margin_pct));
                             if q.approved {
-                                ui.colored_label(
-                                    workspace::WARNING,
-                                    " SAMPLE APPROVED RECORD (UNBOUND TO REVISION)",
-                                );
+                                ui.colored_label(workspace::SUCCESS, "APPROVED");
+                            }
+                            if ui
+                                .small_button(if q.approved { "Unapprove" } else { "Approve" })
+                                .clicked()
+                            {
+                                toggle_approve = Some(idx);
                             }
                         });
                     });
+                }
+                if let Some(idx) = toggle_approve
+                    && let Some(q) = self.project.quotations.get_mut(idx)
+                {
+                    q.approved = !q.approved;
                 }
             }
 
             MbsTab::BillOfMaterials => self.draw_bom_results(ui),
 
             MbsTab::Inventory => {
-                ui.heading(" Inventory & Manufacturer Database");
+                ui.heading("Inventory & Manufacturer Database");
                 ui.label("Steel plate thickness schedules, cold-formed catalogs & finishes.");
                 ui.separator();
 
@@ -1072,51 +1136,132 @@ impl App {
                 if issues.is_empty() {
                     ui.colored_label(
                         workspace::SUCCESS,
-                        " DBCHECK: All manufacturer database rules PASS.",
+                        "DBCHECK: All manufacturer database rules PASS.",
                     );
                 } else {
                     ui.colored_label(
                         workspace::ERROR,
-                        format!(" DBCHECK: {} issues detected", issues.len()),
+                        format!("DBCHECK: {} issues detected", issues.len()),
                     );
+                    for issue in &issues {
+                        ui.group(|ui| {
+                            ui.label(format!(
+                                "[{:?}] {} · {}::{} ({})",
+                                issue.severity,
+                                issue.rule_id,
+                                issue.table,
+                                issue.field,
+                                issue.record_id
+                            ));
+                            ui.small(format!(
+                                "Actual: {} | Expected: {}",
+                                issue.actual, issue.expected
+                            ));
+                        });
+                    }
                 }
             }
 
             MbsTab::Manufacturing => {
-                ui.heading(" Manufacturing Execution (MES Work Orders)");
-                ui.colored_label(
-                    workspace::WARNING,
-                    "Preview sample work-order schedule (not yet linked to live BOM piece marks).",
-                );
+                ui.heading("Manufacturing Execution (Work Orders)");
+                if let Some(run) = self.current_run().cloned() {
+                    if ui.button("Generate Work Orders from Current BOM").clicked() {
+                        self.project.work_orders =
+                            generate_work_orders_from_run(&self.project, &run);
+                        self.message = format!(
+                            "Generated {} shop work orders from live BOM.",
+                            self.project.work_orders.len()
+                        );
+                    }
+                } else {
+                    ui.colored_label(
+                        workspace::WARNING,
+                        "Run Analysis (F5) to generate work orders from live BOM piece marks.",
+                    );
+                }
                 ui.separator();
 
-                for wo in &self.project.work_orders {
+                if self.project.work_orders.is_empty() {
+                    ui.label("No work orders scheduled yet.");
+                }
+                for (idx, wo) in self.project.work_orders.iter_mut().enumerate() {
                     ui.group(|ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&wo.order_id).strong().color(workspace::LINK));
-                            ui.label(format!("Batch: {}", wo.batch_id));
-                            ui.colored_label(
-                                workspace::WARNING,
-                                format!("Stage: {:?}", wo.current_stage),
+                            ui.label(format!("Category: {}", wo.batch_id));
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Stage:");
+                            egui::ComboBox::from_id_salt(("wo_stage", idx))
+                                .selected_text(format!("{:?}", wo.current_stage))
+                                .show_ui(ui, |ui| {
+                                    for stage in [
+                                        ManufacturingStage::MaterialAllocation,
+                                        ManufacturingStage::CNCPlateBurning,
+                                        ManufacturingStage::FittingAssembly,
+                                        ManufacturingStage::SubmergedArcWelding,
+                                        ManufacturingStage::DrillingPunching,
+                                        ManufacturingStage::BlastAndPaint,
+                                        ManufacturingStage::FinalInspection,
+                                        ManufacturingStage::Packaged,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut wo.current_stage,
+                                            stage,
+                                            format!("{stage:?}"),
+                                        );
+                                    }
+                                });
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Completed:");
+                            let max_pieces = wo.total_pieces;
+                            ui.add(
+                                egui::DragValue::new(&mut wo.completed_pieces)
+                                    .range(0..=max_pieces),
+                            );
+                            ui.label(format!("/ {max_pieces} pieces"));
+                            ui.label("Target:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut wo.target_date).desired_width(90.0),
                             );
                         });
-                        ui.label(format!(
-                            "Progress: {} / {} Pieces Completed (Target Date: {})",
-                            wo.completed_pieces, wo.total_pieces, wo.target_date
-                        ));
                     });
                 }
             }
 
             MbsTab::Shipping => {
-                ui.heading(" Shipping, Logistics & Dispatch");
-                ui.colored_label(
-                    workspace::WARNING,
-                    "Preview sample trailer schedule (not yet linked to live BOM piece marks).",
-                );
+                ui.heading("Shipping, Logistics & Dispatch");
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Max Trailer Payload (kg):");
+                    ui.add(
+                        egui::DragValue::new(&mut self.max_trailer_payload_kg)
+                            .range(1000.0..=40_000.0)
+                            .speed(250.0)
+                            .max_decimals(0),
+                    );
+                });
+                if let Some(run) = self.current_run().cloned() {
+                    if ui.button("Pack Trailers from Current BOM").clicked() {
+                        self.project.shipments =
+                            generate_shipments_from_run(&run, self.max_trailer_payload_kg);
+                        self.message = format!(
+                            "Packed live BOM into {} trailer(s).",
+                            self.project.shipments.len()
+                        );
+                    }
+                } else {
+                    ui.colored_label(
+                        workspace::WARNING,
+                        "Run Analysis (F5) to pack trailers from live BOM piece marks.",
+                    );
+                }
                 ui.separator();
 
-                for shp in &self.project.shipments {
+                if self.project.shipments.is_empty() {
+                    ui.label("No trailer shipments planned yet.");
+                }
+                for (idx, shp) in self.project.shipments.iter_mut().enumerate() {
                     ui.group(|ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
@@ -1125,13 +1270,30 @@ impl App {
                                     .color(workspace::SUCCESS),
                             );
                             ui.label(format!("Trailer #{}", shp.trailer_number));
-                            ui.colored_label(
-                                workspace::LINK,
-                                format!("Status: {:?}", shp.dispatch_status),
-                            );
+                            egui::ComboBox::from_id_salt(("ship_status", idx))
+                                .selected_text(format!("{:?}", shp.dispatch_status))
+                                .show_ui(ui, |ui| {
+                                    for st in [
+                                        DispatchStatus::StagedInYard,
+                                        DispatchStatus::LoadedOnTrailer,
+                                        DispatchStatus::DispatchedInTransit,
+                                        DispatchStatus::DeliveredToSite,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut shp.dispatch_status,
+                                            st,
+                                            format!("{st:?}"),
+                                        );
+                                    }
+                                });
                         });
+                        let util = if shp.max_payload_kg > 0.0 {
+                            (shp.assigned_weight_kg / shp.max_payload_kg) * 100.0
+                        } else {
+                            0.0
+                        };
                         ui.label(format!(
-                            "Assigned Payload: {:.1} kg / Max {:.1} kg ({} pieces)",
+                            "Assigned Payload: {:.1} kg / {:.1} kg ({util:.0}% full, {} pieces)",
                             shp.assigned_weight_kg, shp.max_payload_kg, shp.piece_count
                         ));
                     });
@@ -1141,13 +1303,13 @@ impl App {
             MbsTab::QualityControl => self.draw_issue_results(ui),
 
             MbsTab::DrawingSheets => {
-                ui.heading(" CAD & BIM Deliverables");
+                ui.heading("CAD & BIM Deliverables");
                 ui.label("Sheet E1, RF1, ER1, 1:1 CNC Plate DXF, and ISO IFC4 STEP.");
                 ui.separator();
 
                 if ui
                     .button(
-                        RichText::new(" Open Interactive 2D CAD Vector Viewer Canvas")
+                        RichText::new("Open Interactive 2D CAD Vector Viewer Canvas")
                             .strong()
                             .color(workspace::LINK)
                             .size(13.5),
@@ -1201,7 +1363,7 @@ impl App {
                 ui.separator();
                 if ui
                     .button(
-                        RichText::new(" Export Complete Deliverable Bundle")
+                        RichText::new("Export Complete Deliverable Bundle")
                             .strong()
                             .color(workspace::LINK),
                     )
@@ -1212,7 +1374,7 @@ impl App {
             }
 
             MbsTab::AdminRoles => {
-                ui.heading(" Administration & Role-Based Access Control");
+                ui.heading("Administration & Role-Based Access Control");
                 ui.label("Manage user roles, permissions, and audit logs.");
                 ui.separator();
 

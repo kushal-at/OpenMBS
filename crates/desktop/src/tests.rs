@@ -169,3 +169,55 @@ fn editing_during_analysis_does_not_install_outdated_results() {
     assert_eq!(app.project.name, "Edited during analysis");
     assert!(app.message.contains("Inputs changed"));
 }
+
+#[test]
+fn pending_new_project_prompts_on_dirty_and_opens_wizard_on_discard() {
+    let mut app = App::default();
+    app.request_action(PendingAction::NewProject);
+    assert!(app.show_wizard);
+    assert!(!app.confirm_close);
+
+    app.show_wizard = false;
+    app.project.name = "Unsaved edit".into();
+    app.request_action(PendingAction::NewProject);
+    assert!(app.confirm_close);
+    assert!(!app.show_wizard);
+    assert_eq!(app.pending_action, PendingAction::NewProject);
+
+    app.resolve_close(CloseChoice::Cancel, false);
+    assert!(!app.confirm_close);
+    assert!(!app.show_wizard);
+
+    app.request_action(PendingAction::NewProject);
+    app.resolve_close(CloseChoice::Discard, false);
+    assert!(!app.confirm_close);
+    assert!(app.show_wizard);
+    assert!(!app.allow_close);
+}
+
+#[test]
+fn app_starts_on_home_screen_and_enters_workspace_on_open_or_template() {
+    let context = egui::Context::default();
+    workspace::configure(&context);
+    let mut app = App::default();
+    assert!(app.show_home);
+    let _ = context.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
+            ..Default::default()
+        },
+        |ctx| app.draw_home_screen(ctx),
+    );
+    assert!(app.show_home);
+
+    app.open_template_project(0);
+    assert!(!app.show_home);
+
+    app.project.name = "Dirty edit".into();
+    app.request_action(PendingAction::ReturnHome);
+    assert!(app.confirm_close);
+    assert_eq!(app.pending_action, PendingAction::ReturnHome);
+    app.resolve_close(CloseChoice::Discard, false);
+    assert!(app.show_home);
+    assert!(app.may_discard());
+}

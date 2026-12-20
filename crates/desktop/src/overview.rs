@@ -60,7 +60,15 @@ impl App {
                             "Connection utilization",
                             format!("{:.3}", run.max_connection_ratio),
                         ),
-                        ("Steel weight", format!("{:.1} kg", run.steel_mass_kg())),
+                        (
+                            "Steel weight",
+                            match self.project.unit_system {
+                                UnitSystem::MetricSI => format!("{:.1} kg", run.steel_mass_kg()),
+                                UnitSystem::ImperialUS => {
+                                    format!("{:.1} lb", run.steel_mass_kg() * 2.204_622_621_85)
+                                }
+                            },
+                        ),
                         (
                             "Calculated cost",
                             format!(

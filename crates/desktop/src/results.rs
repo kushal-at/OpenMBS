@@ -266,13 +266,24 @@ impl App {
                 .hint_text("Filter mark, category or description"),
         );
         let run = self.run.as_ref().unwrap();
+        let sys = self.project.unit_system;
+        let mass_label = match sys {
+            UnitSystem::MetricSI => "kg",
+            UnitSystem::ImperialUS => "lb",
+        };
+        let mass_factor = match sys {
+            UnitSystem::MetricSI => 1.0,
+            UnitSystem::ImperialUS => 2.204_622_621_85,
+        };
         ui.label(format!(
-            "{} marks · {} pieces · {:.1} kg",
+            "{} marks · {} pieces · {:.1} {mass_label}",
             run.bom.len(),
             run.bom.iter().map(|l| l.count).sum::<usize>(),
-            run.steel_mass_kg()
+            run.steel_mass_kg() * mass_factor
         ));
         let filter = self.bom_filter.to_lowercase();
+        let len_header = format!("Length each · {}", sys.length_unit());
+        let mass_header = format!("Total mass · {mass_label}");
         egui::ScrollArea::both()
             .id_salt("bom_results")
             .show(ui, |ui| {
@@ -283,8 +294,8 @@ impl App {
                             "Mark",
                             "Category",
                             "Quantity",
-                            "Length each · m",
-                            "Total mass · kg",
+                            &len_header,
+                            &mass_header,
                             "Finish",
                             "Description",
                         ],
@@ -299,8 +310,11 @@ impl App {
                         ui.label(&line.mark);
                         ui.label(&line.category);
                         ui.label(line.count.to_string());
-                        ui.label(format!("{:.3}", line.length_each_m));
-                        ui.label(format!("{:.2}", line.total_mass_kg));
+                        ui.label(format!(
+                            "{:.3}",
+                            Length::from_m(line.length_each_m).in_system(sys)
+                        ));
+                        ui.label(format!("{:.2}", line.total_mass_kg * mass_factor));
                         ui.label(&line.finish_code);
                         ui.label(&line.description);
                         ui.end_row();

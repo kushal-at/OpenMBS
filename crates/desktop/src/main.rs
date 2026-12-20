@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod dialogs;
 mod editors;
+mod home;
+mod icons;
 mod jobs;
 mod overview;
 mod results;
@@ -18,7 +20,11 @@ use openmbs_core::{
         MiniStorageSpec, StorageDoorType, StorageUnitType, WallOpening, WallSide,
     },
     inventory::{AnchorSupplyScope, dbcheck},
-    peb::{BuildingEntry, EngineeringProject, EngineeringRun, ProjectLifecycleStage, UserRole},
+    peb::{
+        BuildingEntry, DispatchStatus, EngineeringProject, EngineeringRun, ManufacturingStage,
+        ProjectLifecycleStage, UserRole, generate_quotations_from_run, generate_shipments_from_run,
+        generate_work_orders_from_run,
+    },
     storage::atomic_write,
     units::{Length, Pressure, Speed, UnitSystem, format_ft_in},
 };
@@ -84,15 +90,26 @@ enum CloseChoice {
     Cancel,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingAction {
+    Close,
+    NewProject,
+    OpenProject,
+    ReturnHome,
+}
+
 struct App {
     job: Option<jobs::EngineeringJob>,
     export_job: Option<jobs::ExportJob>,
     navigation_filter: String,
     result_filter: String,
     bom_filter: String,
+    show_home: bool,
     confirm_close: bool,
+    pending_action: PendingAction,
     allow_close: bool,
     failed_only: bool,
+    max_trailer_payload_kg: f64,
     project: EngineeringProject,
     saved_snapshot: EngineeringProject,
     edit_checkpoint: EngineeringProject,
@@ -141,9 +158,46 @@ struct App {
     cad_caliper_end: Option<Pos2>,
 }
 
+/// Load optional installer/user defaults from `%APPDATA%\OpenMBS\preferences.json`.
+fn apply_user_preferences(project: &mut EngineeringProject) {
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return;
+    };
+    let path = std::path::Path::new(&appdata)
+        .join("OpenMBS")
+        .join("preferences.json");
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return;
+    };
+    if let Some(u) = val.get("unit_system").and_then(|v| v.as_str()) {
+        match u {
+            "MetricSI" => {
+                project.unit_system = UnitSystem::MetricSI;
+                project.drawing_control.unit_system = UnitSystem::MetricSI;
+            }
+            "ImperialUS" => {
+                project.unit_system = UnitSystem::ImperialUS;
+                project.drawing_control.unit_system = UnitSystem::ImperialUS;
+            }
+            _ => {}
+        }
+    }
+    if let Some(m) = val.get("design_method").and_then(|v| v.as_str()) {
+        match m {
+            "LRFD" => project.hazard.design_method = DesignMethod::LRFD,
+            "ASD" => project.hazard.design_method = DesignMethod::ASD,
+            _ => {}
+        }
+    }
+}
+
 impl Default for App {
     fn default() -> Self {
-        let project = EngineeringProject::default();
+        let mut project = EngineeringProject::default();
+        apply_user_preferences(&mut project);
         let target_len = project.building.total_length_m();
         Self {
             job: None,
@@ -151,9 +205,12 @@ impl Default for App {
             navigation_filter: String::new(),
             result_filter: String::new(),
             bom_filter: String::new(),
+            show_home: true,
             confirm_close: false,
+            pending_action: PendingAction::Close,
             allow_close: false,
             failed_only: false,
+            max_trailer_payload_kg: 20_000.0,
             saved_snapshot: project.clone(),
             edit_checkpoint: project.clone(),
             project,
@@ -286,8 +343,44 @@ impl App {
         if self.allow_close || self.may_discard() {
             return true;
         }
+        self.pending_action = PendingAction::Close;
         self.confirm_close = true;
         false
+    }
+
+    fn request_action(&mut self, action: PendingAction) {
+        if self.may_discard() {
+            self.execute_action(action);
+        } else {
+            self.pending_action = action;
+            self.confirm_close = true;
+        }
+    }
+
+    fn execute_action(&mut self, action: PendingAction) {
+        match action {
+            PendingAction::Close => self.allow_close = true,
+            PendingAction::NewProject => self.show_wizard = true,
+            PendingAction::OpenProject => self.open_unchecked(),
+            PendingAction::ReturnHome => {
+                let fresh = EngineeringProject::default();
+                self.target_length_m = fresh.building.total_length_m();
+                self.saved_snapshot = fresh.clone();
+                self.edit_checkpoint = fresh.clone();
+                self.project = fresh;
+                self.path = None;
+                self.job = None;
+                self.run = None;
+                self.undo.clear();
+                self.redo.clear();
+                self.selected_bay = None;
+                self.selected_opening = None;
+                self.show_wizard = false;
+                self.show_solve_summary = false;
+                self.show_home = true;
+                self.message = "Create a new project or open an existing file.".into();
+            }
+        }
     }
 
     fn resolve_close(&mut self, choice: CloseChoice, saved: bool) {
@@ -298,11 +391,11 @@ impl App {
             }
             CloseChoice::Discard => {
                 self.confirm_close = false;
-                self.allow_close = true;
+                self.execute_action(self.pending_action);
             }
             CloseChoice::Save if saved => {
                 self.confirm_close = false;
-                self.allow_close = true;
+                self.execute_action(self.pending_action);
             }
             CloseChoice::Save => {
                 self.confirm_close = true;
@@ -327,6 +420,7 @@ impl App {
         self.bom_filter.clear();
         self.failed_only = false;
         self.show_solve_summary = false;
+        self.show_home = false;
     }
 
     fn current_run(&self) -> Option<&EngineeringRun> {
@@ -372,10 +466,10 @@ impl App {
     }
 
     fn open(&mut self) {
-        if !self.may_discard() {
-            self.message = "Save your changes before opening another project.".into();
-            return;
-        }
+        self.request_action(PendingAction::OpenProject);
+    }
+
+    fn open_unchecked(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("OpenMBS Project", &["json"])
             .pick_file()
@@ -450,6 +544,21 @@ impl eframe::App for App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
         }
+
+        if self.show_home {
+            if self.show_wizard {
+                self.draw_wizard_modal(ctx);
+            }
+            self.draw_home_screen(ctx);
+            if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) {
+                self.show_wizard = true;
+            }
+            if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::O)) {
+                self.open_unchecked();
+            }
+            return;
+        }
+
         if ctx.input(|i| i.key_pressed(egui::Key::F5)) {
             self.start_solve();
         }
@@ -537,12 +646,18 @@ impl eframe::App for App {
 
         if self.confirm_close {
             let mut decision = 0;
+            let prompt = match self.pending_action {
+                PendingAction::Close => "Save changes before closing this project?",
+                PendingAction::NewProject => "Save changes before creating a new project?",
+                PendingAction::OpenProject => "Save changes before opening another project?",
+                PendingAction::ReturnHome => "Save changes before returning to the home screen?",
+            };
             egui::Window::new("Unsaved Changes")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.label("Save changes before closing this project?");
+                    ui.label(prompt);
                     ui.horizontal(|ui| {
                         if ui.button("Save").clicked() {
                             decision = 1;
@@ -570,6 +685,15 @@ impl eframe::App for App {
 
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
             self.save(false);
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) {
+            self.request_action(PendingAction::NewProject);
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::O)) {
+            self.request_action(PendingAction::OpenProject);
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::E)) {
+            self.export();
         }
         if !ctx.wants_keyboard_input()
             && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z))

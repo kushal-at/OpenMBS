@@ -1,13 +1,42 @@
 use openmbs_core::{peb::*, storage::ProjectFile, *};
 use std::path::Path;
 
+const USAGE: &str = "\
+OpenMBS — Pre-Engineered Metal Building (PEB) design, analysis & drafting CLI
+
+v2 PEB (ASCE 7-22 / AISC 360-16 / Tapered FEA / Connections / IFC4) commands:
+  openmbs peb-new PROJECT_V2
+  openmbs peb-run PROJECT_V2 NEW_OUTPUT_FOLDER
+  openmbs project-run PROJECT_V2 NEW_OUTPUT_FOLDER
+  openmbs peb-demo NEW_OUTPUT_FOLDER
+  openmbs verify PROJECT_V2
+  openmbs dbcheck PROJECT_V2
+
+v1 preliminary commands:
+  openmbs new PROJECT
+  openmbs validate PROJECT
+  openmbs run PROJECT NEW_OUTPUT_FOLDER
+  openmbs demo NEW_OUTPUT_FOLDER
+  openmbs optimize PROJECT CATALOG_JSON MAX_TRANSLATION_M OUTPUT_PROJECT
+
+Options:
+  -h, --help     Show this help message
+  -V, --version  Show version information
+
+Desktop: cargo run -p openmbs-desktop --release";
+
+fn load_v2_project(path: &str) -> Result<EngineeringProject> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let proj: EngineeringProject = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    proj.validate_document()?;
+    Ok(proj)
+}
+
 fn execute() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("project-run") if args.len() == 3 => {
-            let bytes = std::fs::read(&args[1]).map_err(|e| e.to_string())?;
-            let project: EngineeringProject =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let project = load_v2_project(&args[1])?;
             let run = openmbs_core::project::process_project(&project)?;
             openmbs_core::project::export_project(&project, &run, Path::new(&args[2]))?;
             println!(
@@ -80,10 +109,8 @@ fn execute() -> Result<()> {
             println!("Created v2 PEB engineering project: {}", path.display());
         }
         Some("peb-run") if args.len() == 3 => {
-            let bytes = std::fs::read(&args[1]).map_err(|e| e.to_string())?;
-            let proj: EngineeringProject =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            let run = process_peb(&proj)?;
+            let proj = load_v2_project(&args[1])?;
+            let run = openmbs_core::process_peb(&proj)?;
             export_peb_bundle(&proj, &run, Path::new(&args[2]))?;
             println!(
                 "PEB Export: {}\nSteel {:.1} kg | {} {:.2} | AISC Unity {:.3} | Drift/Limit {:.3} | Clashes {}\nQA Findings: {}",
@@ -111,16 +138,12 @@ fn execute() -> Result<()> {
             );
         }
         Some("verify") if args.len() == 2 => {
-            let bytes = std::fs::read(&args[1]).map_err(|e| e.to_string())?;
-            let proj: EngineeringProject =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let proj = load_v2_project(&args[1])?;
             let run = process_peb(&proj)?;
             println!("{}", format_verify_report(&proj, &run));
         }
         Some("dbcheck") if args.len() == 2 => {
-            let bytes = std::fs::read(&args[1]).map_err(|e| e.to_string())?;
-            let proj: EngineeringProject =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let proj = load_v2_project(&args[1])?;
             let issues = openmbs_core::inventory::dbcheck(
                 &proj.database,
                 proj.unit_system,
@@ -143,16 +166,14 @@ fn execute() -> Result<()> {
                 }
             }
         }
+        Some("--version") | Some("-V") => {
+            println!("openmbs-cli {}", env!("CARGO_PKG_VERSION"));
+        }
         Some("--help") | Some("-h") | Some("help") => {
-            println!("Multi-building batch: openmbs project-run PROJECT_V2 NEW_OUTPUT_FOLDER");
-            println!(
-                "OpenMBS — independent pure-Rust metal-building system\n\nv1 preliminary commands:\n  openmbs new PROJECT\n  openmbs validate PROJECT\n  openmbs run PROJECT NEW_OUTPUT_FOLDER\n  openmbs demo NEW_OUTPUT_FOLDER\n  openmbs optimize PROJECT CATALOG_JSON MAX_TRANSLATION_M OUTPUT_PROJECT\n\nv2 PEB (ASCE 7-22 / AISC 360-16 / Tapered / Connections / IFC4) commands:\n  openmbs peb-new PROJECT_V2\n  openmbs peb-run PROJECT_V2 NEW_OUTPUT_FOLDER\n  openmbs peb-demo NEW_OUTPUT_FOLDER\n  openmbs verify PROJECT_V2\n  openmbs dbcheck PROJECT_V2\n\nDesktop: cargo run -p openmbs-desktop"
-            );
+            println!("{USAGE}");
         }
         _ => {
-            println!(
-                "OpenMBS — independent pure-Rust metal-building system\n\nv1 preliminary commands:\n  openmbs new PROJECT\n  openmbs validate PROJECT\n  openmbs run PROJECT NEW_OUTPUT_FOLDER\n  openmbs demo NEW_OUTPUT_FOLDER\n  openmbs optimize PROJECT CATALOG_JSON MAX_TRANSLATION_M OUTPUT_PROJECT\n\nv2 PEB (ASCE 7-22 / AISC 360-16 / Tapered / Connections / IFC4) commands:\n  openmbs peb-new PROJECT_V2\n  openmbs peb-run PROJECT_V2 NEW_OUTPUT_FOLDER\n  openmbs peb-demo NEW_OUTPUT_FOLDER\n  openmbs verify PROJECT_V2\n  openmbs dbcheck PROJECT_V2\n\nDesktop: cargo run -p openmbs-desktop"
-            );
+            println!("{USAGE}");
             if !args.is_empty() {
                 return Err("Unknown command or invalid arguments".into());
             }

@@ -10,7 +10,8 @@ use openmbs_codes::{
 use openmbs_detailing::{DetailModel, PartCategory, build_detail_model};
 use openmbs_drawings::{
     DrawingControl, anchor_plan_dxf, anchor_plan_svg, erection_plan_dxf, erection_plan_svg,
-    export_ifc4, piece_fabrication_dxf, shop_assembly_svg, shop_sheet_marks,
+    export_dstv_nc1, export_gltf, export_ifc4, export_obj, export_pdf_report, export_stl,
+    export_xlsx_workbook, piece_fabrication_dxf, shop_assembly_svg, shop_sheet_marks,
 };
 use openmbs_geometry::{BuildingSpec, EndwallType, WallOpening, WallSide};
 use openmbs_inventory::{
@@ -1564,6 +1565,169 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
         license_label,
     );
 
+    let reactions_csv = frame_reactions_csv(r);
+    let obj_mesh = export_obj(&p.name, &r.detail);
+    let stl_mesh = export_stl(&p.name, &r.detail);
+    let gltf_mesh = export_gltf(&p.name, &r.detail);
+    let full_cert = format!("{cert_prefix}{cert_letter}");
+    let report_pdf = export_pdf_report(
+        &format!("OpenMBS Engineering Report - {}", p.name),
+        &[
+            ("Verification Report", &verify_txt),
+            ("Certification Letter", &full_cert),
+            (
+                "Scope & Fabrication Notes",
+                "Draft engineering bundle. Verify DSTV NC1 thickness/profile metadata, CAD sheets, and structural calculations prior to fabrication.",
+            ),
+        ],
+    );
+
+    let summary_rows = vec![
+        vec!["Field".into(), "Value".into()],
+        vec!["Project".into(), p.name.clone()],
+        vec!["Site".into(), p.site.clone()],
+        vec!["Revision".into(), r.revision.clone()],
+        vec!["Engine".into(), r.engine.clone()],
+        vec![
+            "Steel Mass (kg)".into(),
+            format!("{:.2}", r.steel_mass_kg()),
+        ],
+        vec!["Max AISC Ratio".into(), format!("{:.4}", r.max_aisc_ratio)],
+        vec![
+            "Max Drift Ratio".into(),
+            format!("{:.4}", r.max_drift_ratio),
+        ],
+        vec![
+            "Max Connection Ratio".into(),
+            format!("{:.4}", r.max_connection_ratio),
+        ],
+        vec![
+            "Total Cost".into(),
+            format!("{:.2}", r.total_minor as f64 / 100.0),
+        ],
+        vec!["Currency".into(), p.base_rates.currency.clone()],
+        vec![
+            "Release Gates Passed".into(),
+            r.release_gates_passed.to_string(),
+        ],
+    ];
+    let mut bom_rows = vec![vec![
+        "Mark".into(),
+        "Category".into(),
+        "Count".into(),
+        "Length_Each_m".into(),
+        "Total_Mass_kg".into(),
+        "Finish".into(),
+        "Description".into(),
+    ]];
+    for l in &r.bom {
+        bom_rows.push(vec![
+            l.mark.clone(),
+            l.category.clone(),
+            l.count.to_string(),
+            format!("{:.4}", l.length_each_m),
+            format!("{:.2}", l.total_mass_kg),
+            l.finish_code.clone(),
+            l.description.clone(),
+        ]);
+    }
+    let mut cost_rows = vec![vec![
+        "Description".into(),
+        "Quantity".into(),
+        "Unit".into(),
+        "Rate".into(),
+        "Total".into(),
+        "Rule".into(),
+    ]];
+    for c in &r.costs {
+        cost_rows.push(vec![
+            c.description.clone(),
+            format!("{:.2}", c.quantity),
+            c.unit.clone(),
+            format!("{:.2}", c.rate_minor as f64 / 100.0),
+            format!("{:.2}", c.total_minor as f64 / 100.0),
+            c.rule_trace.clone(),
+        ]);
+    }
+    let mut reaction_rows = vec![vec![
+        "Frame".into(),
+        "Combination".into(),
+        "Type".into(),
+        "Support".into(),
+        "Rx_N".into(),
+        "Ry_N".into(),
+        "Mz_Nm".into(),
+    ]];
+    for f in &r.frames {
+        let kind = if f.is_serviceability {
+            "Service"
+        } else {
+            "Strength"
+        };
+        for (label, rxn) in [
+            ("Left", f.solution.reaction.first()),
+            ("Right", f.solution.reaction.last()),
+        ] {
+            if let Some(rxn) = rxn {
+                reaction_rows.push(vec![
+                    f.frame_label.clone(),
+                    f.combination.clone(),
+                    kind.into(),
+                    label.into(),
+                    format!("{:.2}", rxn[0]),
+                    format!("{:.2}", rxn[1]),
+                    format!("{:.2}", rxn[2]),
+                ]);
+            }
+        }
+    }
+    let mut bomcheck_rows = vec![vec![
+        "Category".into(),
+        "Mark".into(),
+        "Location".into(),
+        "Inventory_ID".into(),
+        "Count".into(),
+        "Total_Length_m".into(),
+        "Total_Mass_kg".into(),
+        "Status".into(),
+    ]];
+    for b in &r.detail.bomcheck {
+        bomcheck_rows.push(vec![
+            b.category.clone(),
+            b.mark.clone(),
+            b.location_tag.clone(),
+            b.inventory_id.clone(),
+            b.count.to_string(),
+            format!("{:.3}", b.total_length_m),
+            format!("{:.2}", b.total_mass_kg),
+            b.status.clone(),
+        ]);
+    }
+    let mut clash_rows = vec![vec![
+        "Clash_ID".into(),
+        "Severity".into(),
+        "Part_A".into(),
+        "Part_B".into(),
+        "Description".into(),
+    ]];
+    for cl in &r.detail.clashes {
+        clash_rows.push(vec![
+            cl.clash_id.clone(),
+            cl.severity.clone(),
+            cl.part_a.clone(),
+            cl.part_b.clone(),
+            cl.description.clone(),
+        ]);
+    }
+    let workbook_xlsx = export_xlsx_workbook(&[
+        ("Summary", summary_rows),
+        ("BOM", bom_rows),
+        ("Reactions", reaction_rows),
+        ("Costs", cost_rows),
+        ("BOMCheck", bomcheck_rows),
+        ("Clashes", clash_rows),
+    ]);
+
     let mut files: Vec<(String, Vec<u8>)> = vec![
         (
             "project.json".into(),
@@ -1574,24 +1738,26 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
             serde_json::to_vec_pretty(r).map_err(|e| e.to_string())?,
         ),
         ("bom.csv".into(), bom_csv.into_bytes()),
-        (
-            "frame_reactions.csv".into(),
-            frame_reactions_csv(r).into_bytes(),
-        ),
+        ("frame_reactions.csv".into(), reactions_csv.into_bytes()),
         ("costs.csv".into(), costs_csv.into_bytes()),
         ("bomcheck.csv".into(), bomcheck_csv.into_bytes()),
         ("clashes.csv".into(), clash_csv.into_bytes()),
+        ("workbook.xlsx".into(), workbook_xlsx),
         ("verify_report.txt".into(), verify_txt.into_bytes()),
+        ("certification_letter.txt".into(), full_cert.into_bytes()),
+        ("report.pdf".into(), report_pdf),
         (
-            "certification_letter.txt".into(),
-            format!("{cert_prefix}{cert_letter}").into_bytes(),
+            "fabrication_notes.txt".into(),
+            b"Draft DSTV NC1 files (shop_*.nc1) are included for review. Verify web/flange thickness and profile metadata before releasing to CNC equipment. CAD outputs require fabrication review.\n".to_vec(),
         ),
-        ("fabrication_notes.txt".into(), b"NC1 export withheld: the current part model lacks verified web/flange thickness and profile metadata. CAD outputs require fabrication review.\n".to_vec()),
         ("sheet_E1_anchor_plan.svg".into(), e1_svg.into_bytes()),
         ("sheet_E1_anchor_plan.dxf".into(), e1_dxf.into_bytes()),
         ("sheet_ER1_erection_plan.svg".into(), er1_svg.into_bytes()),
         ("sheet_ER1_erection_plan.dxf".into(), er1_dxf.into_bytes()),
         ("model.ifc".into(), ifc.into_bytes()),
+        ("model.obj".into(), obj_mesh.into_bytes()),
+        ("model.stl".into(), stl_mesh.into_bytes()),
+        ("model.gltf".into(), gltf_mesh.into_bytes()),
     ];
 
     for mark in shop_sheet_marks(&r.detail) {
@@ -1601,6 +1767,10 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
             files.push((
                 format!("shop_{mark}.dxf"),
                 piece_fabrication_dxf(sample).into_bytes(),
+            ));
+            files.push((
+                format!("shop_{mark}.nc1"),
+                export_dstv_nc1(sample).into_bytes(),
             ));
         }
     }
@@ -1623,6 +1793,143 @@ pub fn export_peb_bundle(p: &EngineeringProject, r: &EngineeringRun, path: &Path
     )?;
     std::fs::rename(dir, path).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Build 4 quotation tiers directly from the current solved `EngineeringRun` cost and weight.
+pub fn generate_quotations_from_run(
+    p: &EngineeringProject,
+    r: &EngineeringRun,
+) -> Vec<QuotationVersion> {
+    let base_cost = r.subtotal_minor.max(1);
+    let weight_kg = r.steel_mass_kg();
+    let rev_short = &r.revision[..r.revision.len().min(8)];
+    let tiers = [
+        (
+            "V1-STD",
+            format!("Standard Spec · {rev_short} (Primer Finish, 26 Ga)"),
+            1.00_f64,
+            12.0_f64,
+        ),
+        (
+            "V2-ECO",
+            format!("Value Option · {rev_short} (Standard Framing, Direct Ship)"),
+            0.94,
+            10.0,
+        ),
+        (
+            "V3-COM",
+            format!("Commercial Plus · {rev_short} (24 Ga Standing Seam, Galvanized)"),
+            1.12,
+            16.0,
+        ),
+        (
+            "V4-TRN",
+            format!(
+                "Turnkey Package · {rev_short} (Full Supply, Anchor Scope: {:?})",
+                p.anchor_scope
+            ),
+            1.25,
+            20.0,
+        ),
+    ];
+    tiers
+        .into_iter()
+        .map(|(id, description, cost_mult, margin_pct)| {
+            let total_cost_cents = ((base_cost as f64) * cost_mult).round() as u64;
+            let selling_price_cents =
+                ((total_cost_cents as f64) / (1.0 - margin_pct / 100.0)).round() as u64;
+            QuotationVersion {
+                version_id: id.into(),
+                description,
+                total_cost_cents,
+                selling_price_cents,
+                margin_pct,
+                steel_weight_kg: weight_kg,
+                approved: false,
+            }
+        })
+        .collect()
+}
+
+/// Group live BOM piece marks by category into actionable shop work orders.
+pub fn generate_work_orders_from_run(
+    p: &EngineeringProject,
+    r: &EngineeringRun,
+) -> Vec<ManufacturingWorkOrder> {
+    let bld_id = p
+        .buildings
+        .get(p.active_building_index)
+        .map(|b| b.id.clone())
+        .unwrap_or_else(|| "BLD-001".into());
+    let mut by_category: BTreeMap<String, usize> = BTreeMap::new();
+    for line in &r.bom {
+        *by_category.entry(line.category.clone()).or_default() += line.count;
+    }
+    by_category
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (category, total_pieces))| {
+            let short = category
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(4)
+                .collect::<String>()
+                .to_uppercase();
+            ManufacturingWorkOrder {
+                order_id: format!("WO-{:03}-{short}", idx + 1),
+                building_id: bld_id.clone(),
+                batch_id: category,
+                current_stage: ManufacturingStage::MaterialAllocation,
+                total_pieces,
+                completed_pieces: 0,
+                target_date: "TBD".into(),
+            }
+        })
+        .collect()
+}
+
+/// Pack live BOM lines into flatbed trailers respecting `max_payload_kg`.
+pub fn generate_shipments_from_run(r: &EngineeringRun, max_payload_kg: f64) -> Vec<ShipmentPhase> {
+    let cap = max_payload_kg.max(1000.0);
+    let mut shipments: Vec<ShipmentPhase> = Vec::new();
+    let mut cur_weight = 0.0;
+    let mut cur_pieces = 0usize;
+
+    for line in &r.bom {
+        if line.count == 0 {
+            continue;
+        }
+        let unit_wt = (line.total_mass_kg / line.count as f64).max(0.0);
+        for _ in 0..line.count {
+            if cur_pieces > 0 && cur_weight + unit_wt > cap {
+                let trailer_number = shipments.len() + 1;
+                shipments.push(ShipmentPhase {
+                    shipment_id: format!("TRUCK-{trailer_number:02}"),
+                    trailer_number,
+                    max_payload_kg: cap,
+                    assigned_weight_kg: cur_weight,
+                    piece_count: cur_pieces,
+                    dispatch_status: DispatchStatus::StagedInYard,
+                });
+                cur_weight = 0.0;
+                cur_pieces = 0;
+            }
+            cur_weight += unit_wt;
+            cur_pieces += 1;
+        }
+    }
+    if cur_pieces > 0 {
+        let trailer_number = shipments.len() + 1;
+        shipments.push(ShipmentPhase {
+            shipment_id: format!("TRUCK-{trailer_number:02}"),
+            trailer_number,
+            max_payload_kg: cap,
+            assigned_weight_kg: cur_weight,
+            piece_count: cur_pieces,
+            dispatch_status: DispatchStatus::StagedInYard,
+        });
+    }
+    shipments
 }
 
 #[cfg(test)]
@@ -1699,11 +2006,16 @@ mod tests {
         let out = dir.path().join("peb-out");
         export_peb_bundle(&proj, &run, &out).unwrap();
         assert!(out.join("model.ifc").exists());
+        assert!(out.join("model.obj").exists());
+        assert!(out.join("model.stl").exists());
+        assert!(out.join("model.gltf").exists());
+        assert!(out.join("report.pdf").exists());
+        assert!(out.join("workbook.xlsx").exists());
         assert!(out.join("sheet_E1_anchor_plan.svg").exists());
         assert!(out.join("verify_report.txt").exists());
         assert!(out.join("shop_RF1.svg").exists());
         assert!(out.join("shop_RF1.dxf").exists());
-        assert!(!out.join("shop_RF1.nc1").exists());
+        assert!(out.join("shop_RF1.nc1").exists());
         assert!(out.join("fabrication_notes.txt").exists());
         let letter = std::fs::read_to_string(out.join("certification_letter.txt")).unwrap();
         assert!(letter.starts_with("UNSIGNED DRAFT"));
@@ -1763,5 +2075,39 @@ mod tests {
             "Direct Analysis notional loads must introduce net lateral base shear under gravity: got {}",
             base_shear(g_da)
         );
+    }
+
+    #[test]
+    fn live_erp_generators_reconcile_with_bom_and_cost() {
+        let p = EngineeringProject::default();
+        let r = process_peb(&p).unwrap();
+
+        let quotes = generate_quotations_from_run(&p, &r);
+        assert_eq!(quotes.len(), 4);
+        assert_eq!(quotes[0].total_cost_cents, r.subtotal_minor.max(1));
+        assert!(
+            quotes
+                .iter()
+                .all(|q| q.selling_price_cents > q.total_cost_cents)
+        );
+
+        let bom_pieces: usize = r.bom.iter().map(|l| l.count).sum();
+        let bom_mass: f64 = r.bom.iter().map(|l| l.total_mass_kg).sum();
+
+        let wos = generate_work_orders_from_run(&p, &r);
+        assert!(!wos.is_empty());
+        assert_eq!(
+            wos.iter().map(|w| w.total_pieces).sum::<usize>(),
+            bom_pieces
+        );
+
+        let ships = generate_shipments_from_run(&r, 5_000.0);
+        assert!(!ships.is_empty());
+        assert_eq!(
+            ships.iter().map(|s| s.piece_count).sum::<usize>(),
+            bom_pieces
+        );
+        let packed_mass: f64 = ships.iter().map(|s| s.assigned_weight_kg).sum();
+        assert!((packed_mass - bom_mass).abs() < 1e-6);
     }
 }

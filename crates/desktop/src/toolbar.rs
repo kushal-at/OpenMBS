@@ -10,15 +10,11 @@ impl App {
         egui::TopBottomPanel::top("main_menu").show(ctx, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if ui.button("New Project...").clicked() {
-                        if self.may_discard() {
-                            self.show_wizard = true;
-                        } else {
-                            self.message = "Save changes before creating another project.".into();
-                        }
+                    if ui.button("New Project...     Ctrl+N").clicked() {
+                        self.request_action(PendingAction::NewProject);
                         ui.close();
                     }
-                    if ui.button("Open...").clicked() {
+                    if ui.button("Open...            Ctrl+O").clicked() {
                         self.open();
                         ui.close();
                     }
@@ -32,10 +28,21 @@ impl App {
                     }
                     ui.separator();
                     if ui
-                        .add_enabled(current, egui::Button::new("Export Results..."))
+                        .add_enabled(current, egui::Button::new("Export Results...  Ctrl+E"))
                         .clicked()
                     {
                         self.export();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Home Screen").clicked() {
+                        self.request_action(PendingAction::ReturnHome);
+                        ui.close();
+                    }
+                    if ui.button("Exit").clicked() {
+                        if self.request_close() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                         ui.close();
                     }
                 });
@@ -99,8 +106,12 @@ impl App {
                     for tab in [
                         MbsTab::EngineeringReview,
                         MbsTab::Detailing,
-                        MbsTab::BillOfMaterials,
                         MbsTab::QualityControl,
+                        MbsTab::DrawingSheets,
+                        MbsTab::BillOfMaterials,
+                        MbsTab::Costing,
+                        MbsTab::Manufacturing,
+                        MbsTab::Shipping,
                     ] {
                         if ui.button(tab.title()).clicked() {
                             self.active_tab = tab;
@@ -112,43 +123,59 @@ impl App {
         });
         egui::TopBottomPanel::top("standard_toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Open").clicked() {
+                let neutral = workspace::TEXT;
+                if icons::button(ui, icons::Icon::Home, "Home", neutral).clicked() {
+                    self.request_action(PendingAction::ReturnHome);
+                }
+                if icons::button(ui, icons::Icon::Open, "Open", neutral).clicked() {
                     self.open();
                 }
-                if ui.button("Save").clicked() {
+                if icons::button(ui, icons::Icon::Save, "Save", neutral).clicked() {
                     self.save(false);
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(!self.undo.is_empty(), egui::Button::new("Undo"))
+                    .add_enabled_ui(!self.undo.is_empty(), |ui| {
+                        icons::button(ui, icons::Icon::Undo, "Undo", neutral)
+                    })
+                    .inner
                     .clicked()
                 {
                     self.undo_edit();
                 }
                 if ui
-                    .add_enabled(!self.redo.is_empty(), egui::Button::new("Redo"))
+                    .add_enabled_ui(!self.redo.is_empty(), |ui| {
+                        icons::button(ui, icons::Icon::Redo, "Redo", neutral)
+                    })
+                    .inner
                     .clicked()
                 {
                     self.redo_edit();
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(idle, egui::Button::new("Calculate [F5]"))
+                    .add_enabled_ui(idle, |ui| {
+                        icons::button(ui, icons::Icon::Play, "Calculate [F5]", workspace::SUCCESS)
+                    })
+                    .inner
                     .clicked()
                 {
                     self.start_solve();
                 }
                 if ui
-                    .add_enabled(idle, egui::Button::new("Optimize"))
+                    .add_enabled_ui(idle, |ui| {
+                        icons::button(ui, icons::Icon::Optimize, "Optimize", workspace::LINK)
+                    })
+                    .inner
                     .clicked()
                 {
                     self.auto_size();
                 }
                 if ui
-                    .add_enabled(
-                        current && self.export_job.is_none(),
-                        egui::Button::new("Export"),
-                    )
+                    .add_enabled_ui(current && self.export_job.is_none(), |ui| {
+                        icons::button(ui, icons::Icon::Export, "Export", workspace::LINK)
+                    })
+                    .inner
                     .clicked()
                 {
                     self.export();
@@ -192,6 +219,7 @@ impl App {
                     ui.label("*");
                 }
                 ui.separator();
+                icons::inline(ui, self.active_tab.icon(), 14.0, workspace::LINK);
                 ui.label(self.active_tab.title());
             });
         });
